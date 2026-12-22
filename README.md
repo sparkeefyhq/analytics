@@ -1,75 +1,81 @@
 # Keefie Control Plane
 
-The team analytics dashboard for Keefie: **Overview** (founder & investor summary), **Overlay** (overlay analytics) and **Onboarding** (product overview, retention, drop-off). Built from the Figma file *SPARKEEFY – Product Design* (frames 14223-28386, 14223-28732, 14223-28987).
+The team analytics dashboard for Keefie on Android. Six pages, all in plain words:
 
-## Stack
-
-- **Front end:** Vite + React + TypeScript, plain CSS with the Figma tokens (`src/styles.css`). Fonts: Inter, Space Grotesk, Cousine (metric match for Liberation Mono).
-- **API:** one Vercel Node function, `api/index.js`, bundled from `server/` by `scripts/build-api.mjs`. No runtime dependencies.
-- **Data:** two read-only sources, each the owner of specific numbers:
-
-| Number | Source | If PostHog is down |
-|---|---|---|
-| Accounts, signups, onboarding completion, chat replies, in-app cost | Backend `/api/admin/analytics/v2` | Unchanged |
-| Overlay requests and overlay cost | Backend `overlay` list (`ai_call_telemetry`, live since backend #357); PostHog drafts only before the backend's first row | Unchanged |
-| Overlay latency and failures | PostHog draft events: what the user waits for and sees (end to end, a retried model call is not a failure) | Backend model calls (retries merged) |
-| Activity (DAU/WAU/MAU) | Backend chat + overlay calls, plus PostHog app opens and overlay events | Backend activity only |
-| Reply use, apps, taps, onboarding screens | PostHog | Paused, with a banner |
-
-PostHog is on the free plan (~120 queries/hour), so history is re-read every 15 min and the minutes since come from one small query each minute. On a throttle the last rows stay and PostHog is left alone for 5 min.
-
-## Who counts as a real user
-
-Decided in `server/dataset.ts`, in one place:
-
-1. The id must be a current account in the backend. Deleted temp and smoke accounts disappear.
-2. It must not be on `EXCLUDED_USER_IDS` (smoke leftovers, Play reviewer, test lab).
-3. It must never have sent an event labelled `traffic_class = test`. `system` traffic (warm-up) is never read.
-4. Team accounts (`TEAM_USER_IDS`, or any event labelled `internal`) appear **only** under the *Internal* toggle.
-
-Anonymous pre-login ids (`anon_*`) are not users. The app creates a new one per launch, so they are never counted.
-
-## Metric definitions (`server/metrics.ts`, tested in `tests/metrics.test.ts`)
-
-| Metric | Definition |
+| Page | Answers |
 |---|---|
-| DAU / WAU / MAU | Real users with any activity in the trailing 24 h / 7 d / 30 d. Activity = app events (`app_open`, `wingman_opened`, `response_completed`, …) and overlay events. The surface toggle limits this to overlay or in-app. |
-| Overlay session | One bubble session: the overlay `panel_id` when present, otherwise a new session after 5 min idle. |
-| Daily overlay frequency | Sessions ÷ user-days with at least one session, in the range. |
-| Reply-use rate | Sessions where a reply was shown and then inserted/copied/sent ÷ sessions where a reply was shown. |
-| First-reply use rate | Same, but the first reply was used, with no regenerate before it. |
-| Onboarding completion | Accounts created in the range that reached a first reply (overlay draft or in-app chat reply) ÷ accounts created in the range. Drop-off step = last onboarding screen seen. |
-| Retention | Monday-start IST signup weeks. D1 = active the day after signup; D7 = active on days 7–13; D14 = days 14–20. A cell shows a number only once every user's window has closed. |
-| Cost per active user | (Overlay draft cost + in-app model cost + `INFRA_MONTHLY_USD` share) ÷ active users in the range. Overlay drafts before 1 Nov 2026 have no `cost_usd`; they are valued at the tracked average and labelled as an estimate. |
-| Latency | p50 / p95 / p99 of `latency_ms` on successful overlay drafts. The 24 h curve is the hourly p95. |
-| Failures | Overlay drafts with `status = failed` ÷ all drafts. |
+| **Today** | How far this week's new installs got, what needs attention, today against this time yesterday, what is happening now |
+| **Onboarding** | Every setup screen: reached, stopped, time spent; accessibility by phone brand; where installs come from |
+| **Overlay** | Bubble taps, failures and why, replies used, how often each person uses it, speed, cost, by app, by person |
+| **In-app** | Chats with Keefie and which screens people open |
+| **Retention** | Who comes back, by joining day; active today, in 7 days and in 30 days |
+| **Users** | One group per person, the last thing they did, and their steps in order |
 
-All days are India days (IST, UTC+5:30).
+It never shows chats, typed text, emails, phone numbers or cities. Do not add them.
 
-## Settings (Vercel environment variables)
+## How it is built
+
+- **Page:** Vite + React + TypeScript, plain CSS (`src/styles.css`).
+- **API:** one Vercel function, `api/index.js`, bundled from `server/` by `npm run build`. Commit the bundle.
+- **Data:** the backend's `/api/admin/analytics/v2` (accounts, chat, overlay calls), `/v2/events` (every app and overlay event), `/v2/live` and `/v2/truth`. PostHog only fills in time before the backend kept its own records.
+
+| File | Job |
+|---|---|
+| `server/dataset.ts` | Reads the sources; decides who is real, team or excluded |
+| `server/count-from.ts` | Starts everything from zero at the start moment |
+| `server/visits.ts` | Turns events into bubble taps |
+| `server/installs.ts` | Turns events into installs and setup steps |
+| `server/board.ts` | Every number on the pages |
+| `server/problems.ts` | The limits behind "What needs you". Change them here |
+| `server/screens.ts` | Setup screens in order, and plain names |
+
+## What the numbers mean
+
+| Word | Meaning |
+|---|---|
+| Bubble tap | One opening of the bubble. It ends one way: reply, failed, no answer needed (Keefie asked which message, or there was nothing to answer), or closed. The four always add up to the taps. |
+| Used | The reply was copied, or put in the chat box. An insert the phone says did not reach the box is not used. |
+| First try | Used without asking for another reply first. |
+| New install | A phone that sent `first_open`. Someone whose account is older is reinstalling, not new. |
+| Stopped here | The last setup screen of someone who never reached Home. People active in the last 30 minutes are still going, not stopped. |
+| Usual, slowest 1 in 20 | The median and the 95th percentile. |
+| Active | Did anything in the app or the bubble that day. |
+
+Days are India days. "30 days" is the last 30 days, not the calendar month.
+
+**Who counts:** current accounts, except `EXCLUDED_USER_IDS` and test traffic. `TEAM_USER_IDS`, internal traffic and test phones appear only under **Our team**.
+
+**Problems** need at least 20 people, so a few people cannot raise a false alarm.
+
+## Starting from zero
+
+`STARTS_AT` in `server/config.ts` is the moment counting starts. To start again later, set `COUNT_FROM` in Vercel to a later time (`2027-01-05T10:00:00+05:30`). An earlier value is ignored. Nothing is deleted. Accounts made before the start still count when they use Keefie, but never as new.
+
+## Signing in
+
+With Google only; there is no password. The email must be on the list in `server/auth.ts` or in `CONTROL_ALLOWED_EMAILS`. Every web address the dashboard runs on must be under **Authorized JavaScript origins** of the Google web client.
+
+## Settings (Vercel)
 
 | Name | Purpose |
 |---|---|
-| `POSTHOG_PERSONAL_API_KEY` | PostHog personal key with query read access (secret). |
-| `POSTHOG_PROJECT_ID` | Default `599431`. |
-| `V2_SPARKEEFY_BACKEND_URL`, `V2_SPARKEEFY_BACKEND_ADMIN_KEY` | Backend admin analytics endpoint (secret key). |
-| `SPARKEEFY_LOGIN_PASSWORD`, `SPARKEEFY_SESSION_SECRET` | Team sign-in (secret). |
-| `POSTHOG_PROJECT_API_KEY` | Optional. When set, the server stamps `keefie_account` = real / team / excluded / deleted on PostHog persons (changes only, at most every 10 min), so PostHog insights can filter on the same real users. |
-| `TEAM_USER_IDS` | Comma-separated team account ids (same list as the backend's `INTERNAL_USER_IDS`). |
-| `EXCLUDED_USER_IDS` | Accounts never counted anywhere. |
-| `INFRA_MONTHLY_USD`, `REVENUE_MONTHLY_USD` | Optional. Without revenue, gross margin shows *Pre-revenue*. |
-| `COST_TARGET_PER_MAU_USD`, `ONBOARDING_BENCHMARK_PCT`, `LATENCY_SLA_MS`, `FAILURE_SLA_PCT` | Optional targets (defaults 0.40, 45, 3000, 3). |
+| `V2_SPARKEEFY_BACKEND_URL`, `V2_SPARKEEFY_BACKEND_ADMIN_KEY` | Backend analytics (secret key) |
+| `SPARKEEFY_SESSION_SECRET` | Signs the sign-in cookie (secret) |
+| `CONTROL_ALLOWED_EMAILS` | Optional: more Google emails that may sign in |
+| `GOOGLE_CLIENT_ID` | Optional: another Google web client |
+| `TEAM_USER_IDS`, `EXCLUDED_USER_IDS` | Team accounts; accounts never counted |
+| `COUNT_FROM` | Optional: a later start |
+| `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_PROJECT_API_KEY` | Older history, and marking real accounts in PostHog |
 
-## Freshness
-
-The page refreshes every 60 s while open. The function reads PostHog at most once a minute per instance and shares that read across all viewers and filters. If a read fails, the last good numbers stay on screen and the sidebar shows *STALE*.
+The page refreshes every 2 minutes and "Happening now" every 15 seconds. Keep it that way: faster reads go over the database's free limit.
 
 ## Develop
 
 ```bash
 npm ci
-# export the settings above, then:
-npm run dev        # http://localhost:5173, API served by the same handler
-npm test           # metric definitions
+npm run dev        # http://localhost:5173, needs the settings above
+npm test
 npm run build      # api/index.js + dist/
 ```
+
+This repository is public: no keys, real names or user data in code, tests or screenshots. A merge to `main` goes live.

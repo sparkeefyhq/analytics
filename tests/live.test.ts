@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describeLive, filterLive, summarizeLive, type LiveRow } from '../server/live';
+import { describeLive, filterLive, type LiveRow } from '../server/live';
 
 const REAL = 'aaaaaaaa-0000-4000-8000-000000000001';
 const TEAM = 'aaaaaaaa-0000-4000-8000-000000000002';
@@ -16,44 +16,27 @@ test('live feed: same people rules as the dashboard', () => {
     row('4', REAL, '2026-11-05T20:00:00Z'), // before COUNT_FROM
     row('5', REAL.toUpperCase(), '2026-11-06T09:00:03Z'),
   ];
-  assert.deepEqual(filterLive(rows, cfg, 'external').map((r) => r.id), ['1', '5']);
-  assert.deepEqual(filterLive(rows, cfg, 'internal').map((r) => r.id), ['2']);
+  assert.deepEqual(filterLive(rows, cfg, 'external', () => null).map((r) => r.id), ['1', '5']);
+  assert.deepEqual(filterLive(rows, cfg, 'internal', () => null).map((r) => r.id), ['2']);
 });
 
-test('live feed: plain words, no duplicate for a successful overlay call', () => {
+test('live feed: plain words, and one line per thing that happened', () => {
   const at = '2026-11-06T09:00:00Z';
-  assert.equal(describeLive(row('a', REAL, at, { kind: 'overlay_call' })), null);
-  assert.equal(describeLive(row('b', REAL, at, { kind: 'overlay_sent', outcome: 'as_is', app: 'com.whatsapp' }))?.text, "sent Keefie's reply as-is in WhatsApp");
-  assert.equal(describeLive(row('c', REAL, at, { kind: 'overlay_draft', status: 'needs_target', app: 'com.instagram.android' }))?.tone, 'bad');
-  assert.equal(describeLive(row('d', REAL, at, { kind: 'overlay_draft', status: 'ok', latency: 1420, app: 'com.whatsapp' }))?.text, 'got an overlay draft in WhatsApp · 1.4 s');
-  assert.equal(describeLive(row('e', REAL, at, { kind: 'overlay_copied', option: 2 }))?.text, 'copied option 2');
-  assert.equal(describeLive(row('f', REAL, at, { kind: 'chat_reply', latency: 1600 }))?.text, 'got a Wingman reply · 1.6 s');
+  const says = (extra: Partial<LiveRow>) => describeLive(row('a', REAL, at, extra))?.text ?? null;
+  assert.equal(says({ kind: 'overlay_call' }), null);
+  assert.equal(says({ kind: 'overlay_failed' }), null); // the reply's own row tells it
+  assert.equal(says({ kind: 'overlay_draft', status: 'ok', latency: 1420, app: 'com.whatsapp' }), 'got a reply in WhatsApp after 1.4s');
+  assert.equal(says({ kind: 'overlay_inserted', app: 'com.whatsapp' }), 'used a reply in WhatsApp');
+  assert.equal(says({ kind: 'app_event', event: 'onboarding_step', screen: 'TryKeefie' }), 'is on “Try Keefie”');
+  assert.equal(describeLive(row('b', REAL, at, { kind: 'overlay_draft', status: 'needs_target' }))?.tone, 'plain'); // asking which message is not a fault
+  assert.equal(describeLive(row('c', REAL, at, { kind: 'overlay_draft', status: 'failed' }))?.tone, 'bad');
 });
 
-test('live feed for one person: only their rows, team or not, still never excluded or pre-launch', () => {
-  const rows = [
-    row('1', REAL, '2026-11-06T09:00:00Z'),
-    row('2', TEAM, '2026-11-06T09:00:01Z'),
-    row('3', GONE, '2026-11-06T09:00:02Z'),
-    row('4', REAL, '2026-11-05T20:00:00Z'),
-  ];
-  assert.deepEqual(filterLive(rows, cfg, 'external', REAL).map((r) => r.id), ['1']);
-  assert.deepEqual(filterLive(rows, cfg, 'external', TEAM).map((r) => r.id), ['2']);
-  assert.deepEqual(filterLive(rows, cfg, 'external', GONE).map((r) => r.id), []);
-});
-
-test("one person's summary says what they did", () => {
+test('22 Dec: our test phones never show as "Someone new" under Real people', () => {
   const at = '2026-11-06T09:00:00Z';
-  const s = summarizeLive([
-    row('a', REAL, at, { kind: 'overlay_draft', status: 'ok', mood: 'playful' }),
-    row('b', REAL, at, { kind: 'overlay_draft', status: 'needs_target' }),
-    row('c', REAL, at, { kind: 'overlay_refine', mood: 'playful' }),
-    row('d', REAL, at, { kind: 'overlay_inserted' }),
-    row('e', REAL, at, { kind: 'overlay_sent', outcome: 'as_is' }),
-    row('f', REAL, at, { kind: 'overlay_session', firstTry: false, used: true }),
-    row('g', REAL, at, { kind: 'app_event', event: 'chat_turn', outcome: 'safety' }),
-    row('h', REAL, at, { kind: 'app_event', event: 'chat_turn', outcome: 'answered' }),
-    row('i', REAL, at, { kind: 'chat_message' }),
-  ]);
-  assert.deepEqual(s, { drafts: 1, noReply: 1, changes: 1, used: 1, sentAsIs: 1, sessions: 1, firstTry: 0, messages: 2, safety: 1, topMood: 'playful' });
+  const kinds: Record<string, 'real' | 'team' | 'excluded'> = { anon_real: 'real', anon_ours: 'team', anon_bot: 'excluded', [REAL]: 'team' };
+  const classOf = (id: string) => kinds[id] ?? null;
+  const rows = ['anon_real', 'anon_ours', 'anon_bot', 'anon_unknown', REAL].map((u) => row(u, u, at));
+  assert.deepEqual(filterLive(rows, cfg, 'external', classOf).map((r) => r.id), ['anon_real']);
+  assert.deepEqual(filterLive(rows, cfg, 'internal', classOf).map((r) => r.id), ['anon_ours', REAL]); // an account our own traffic marked as team
 });

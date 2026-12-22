@@ -1,13 +1,13 @@
 /**
  * 6 Nov: cross-repo check. Takes the backend load simulation's dump (real /events pages from
  * 1,000 simulated users plus the simulation's ground truth) and rebuilds the dashboard's numbers
- * with this repo's real code (applyPage -> withLedger -> assemble -> computeSnapshot).
+ * with this repo's real code (applyPage -> withLedger -> assemble -> computeBoard).
  * Usage: npx tsx scripts/check-ledger-sim.ts <dump.json>
  */
 import { readFileSync } from 'node:fs';
 import { assemble, withLedger } from '../server/dataset';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
-import { computeSnapshot } from '../server/metrics';
+import { computeBoard } from '../server/board';
 
 const dump = JSON.parse(readFileSync(process.argv[2]!, 'utf8')) as {
   userIds: string[]; pages: Parameters<typeof applyPage>[0][];
@@ -15,8 +15,7 @@ const dump = JSON.parse(readFileSync(process.argv[2]!, 'utf8')) as {
 };
 const cfg = {
   posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '',
-  backendUrl: '', backendAdminKey: '', overlayChatsDbUrl: '', teamIds: new Set<string>(), excludedIds: new Set<string>(),
-  infraMonthlyUsd: 0, revenueMonthlyUsd: 0, costTargetPerMau: 0.4, onboardingBenchmark: 45, latencySlaMs: 3000, failureSlaPct: 3,
+  backendUrl: '', backendAdminKey: '', teamIds: new Set<string>(), excludedIds: new Set<string>(),
   dataStart: '2026-09-11', countFrom: null,
 };
 const t0 = performance.now();
@@ -27,7 +26,7 @@ const raw = withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v
 const now = Date.now();
 const backend = { members: dump.userIds.map((id) => ({ id, firstOpen: new Date(now - 3_600_000).toISOString(), name: null })), facts: [], overlay: [] };
 const data = assemble(cfg, '2026-09-11', backend, raw, { posthogAt: null, backendAt: new Date(now).toISOString(), error: null, ledgerFrom: v.funnelFrom });
-const snap = computeSnapshot(data, { range: '7d', surface: 'combined', audience: 'external', version: 'all' }, cfg, now);
+const board = computeBoard(data, { audience: 'external', version: 'all' }, now);
 const ms = Math.round(performance.now() - t0);
 
 const done = (data.onboarding ?? []).filter((s) => s.screen === 'done').length;
@@ -38,9 +37,9 @@ for (const e of usedRows) moods[e.mood ?? ''] = (moods[e.mood ?? ''] ?? 0) + 1;
 const sortObj = (o: Record<string, number>) => JSON.stringify(Object.entries(o).sort());
 
 const checks: [string, unknown, unknown][] = [
-  ['sessions shown a draft (Overlay page)', snap.overlay.firstReply.total, dump.truth.sessions],
-  ['first-try use (Overlay page)', snap.overlay.firstReply.used, dump.truth.firstTry],
-  ['sessions that used a reply (Overview)', snap.overview.replyUse.used, dump.truth.used],
+  ['taps that got a reply (Overlay page)', board.overlay.all.replies, dump.truth.sessions],
+  ['first-try use (Overlay page)', board.overlay.all.first, dump.truth.firstTry],
+  ['taps where a reply was used (Overlay page)', board.overlay.all.used, dump.truth.used],
   ['onboarding reached the last screen (Onboarding)', done, dump.truth.onboardingCompleted],
   ['accessibility granted, joined to the account', granted, dump.truth.accessibilityGranted],
   ['used replies by mood', sortObj(moods), sortObj(dump.truth.moods)],

@@ -1,10 +1,10 @@
+import { STARTS_AT, startFrom } from '../server/config';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyCountFrom } from '../server/count-from';
-import { computeSnapshot } from '../server/metrics';
+import { computeBoard } from '../server/board';
 import type { Dataset } from '../server/types';
 
-const cfg = { infraMonthlyUsd: 0, revenueMonthlyUsd: 0, costTargetPerMau: 0.4, onboardingBenchmark: 45, latencySlaMs: 3000, failureSlaPct: 3 };
 const CUT = '2026-11-06T00:00:00+05:30'; // 2026-11-05T18:30Z
 const NOW = Date.parse('2026-11-06T06:30:00.000Z'); // 12:00 IST on 6 Nov
 const before = '2026-11-05T10:00:00.000Z';
@@ -76,24 +76,23 @@ test('quiet old accounts disappear; returning ones count as active but never as 
   assert.deepEqual(d.onboarding.map((r) => r.id), ['new']);
   assert.deepEqual(d.versions.map((r) => r.id), ['new']);
 
-  const s = computeSnapshot(d, { range: 'all', surface: 'combined', audience: 'external', version: 'all' }, cfg, NOW);
-  assert.equal(s.people, 2);
-  assert.equal(s.overview.dau.value, 2); // the returning user and the new one
-  assert.equal(s.overview.mau.value, 2);
-  assert.equal(s.overview.onboarding.total, 1); // only the account created after the reset
-  assert.equal(s.overview.retention.rows.reduce((a, r) => a + r.users, 0), 1);
+  const s = computeBoard(d, { audience: 'external', version: 'all' }, NOW);
+  assert.equal(s.users.length, 2);
+  assert.equal(s.retention.active.today, 2); // the returning user and the new one
+  assert.equal(s.retention.active.month, 2);
+  assert.deepEqual(s.retention.cohorts.map((c) => c.people), [1]); // only the account created after the reset
+  assert.equal(s.today.changes.accounts.now, 1);
+  assert.equal(s.today.path[0].n, 1);
   assert.equal(s.countFrom, '2026-11-05T18:30:00.000Z');
 });
 
-test('totals and filtered views agree after the reset', () => {
-  const d = applyCountFrom(dataset(), CUT);
-  const all = computeSnapshot(d, { range: 'all', surface: 'combined', audience: 'external', version: 'all' }, cfg, NOW);
-  const week = computeSnapshot(d, { range: '7d', surface: 'combined', audience: 'external', version: 'all' }, cfg, NOW);
-  const app = computeSnapshot(d, { range: 'all', surface: 'app', audience: 'external', version: 'all' }, cfg, NOW);
-  const overlay = computeSnapshot(d, { range: 'all', surface: 'overlay', audience: 'external', version: 'all' }, cfg, NOW);
-  assert.equal(all.overview.onboarding.total, week.overview.onboarding.total);
-  assert.equal(all.overview.dau.value, week.overview.dau.value);
-  assert.equal(app.overview.dau.value + overlay.overview.dau.value, all.overview.dau.value);
+test('a phone installed before the reset is never a new install, even when it keeps sending', () => {
+  const d = dataset();
+  const e = (install: string, ts: string, event: string, screen: string | null = null) => ({ id: null, install, ts, event, team: false, version: '1.3.6', screen, permission: null, granted: null, d: {} });
+  d.phone = [e('i-old', before, 'first_open'), e('i-old', afterTs, 'screen_viewed', 'Welcome'), e('i-new', afterTs, 'first_open'), e('i-new', afterTs, 'screen_viewed', 'Welcome')];
+  const s = computeBoard(applyCountFrom(d, CUT), { audience: 'external', version: 'all' }, NOW);
+  assert.equal(s.neverSignedIn, 1);
+  assert.equal(s.onboarding.all.started, 1);
 });
 
 test('the hour that contains the cutoff never makes someone active on pre-cutoff activity alone', () => {
@@ -125,4 +124,24 @@ test('half-hour (IST) buckets that straddle the cutoff need post-cutoff evidence
   assert.equal(out.people.some((p) => p.id === 'ist-only'), false);
   assert.equal(out.activity.filter((r) => r.id === 'ist-proven').length, 1);
   assert.equal(out.people.some((p) => p.id === 'ist-proven'), true);
+});
+
+test('the dashboard starts at the fixed moment, and COUNT_FROM can only move it later', () => {
+  assert.equal(startFrom(undefined), STARTS_AT);
+  assert.equal(startFrom('2026-11-06T00:00:00+05:30'), STARTS_AT); // an older setting cannot bring old numbers back
+  assert.equal(startFrom('not a date'), STARTS_AT);
+  assert.equal(startFrom('2027-01-05T10:00:00+05:30'), '2027-01-05T10:00:00+05:30');
+});
+
+test('an older account back after the reset is counted as active even when only its phone says so', () => {
+  const d = dataset();
+  const BACK = 'dddddddd-0000-4000-8000-00000000000d';
+  d.people.push({ id: BACK, name: 'Back', signupAt: before, team: false });
+  d.phone = [{ id: BACK, install: 'i-back', ts: afterTs, event: 'first_open' }, { id: BACK, install: 'i-back', ts: afterTs, event: 'screen_viewed' }]
+    .map((e) => ({ ...e, team: false, version: '1.3.6', screen: null, permission: null, granted: null, d: {} }));
+  const plain = computeBoard(applyCountFrom(dataset(), CUT), { audience: 'external', version: 'all' }, NOW);
+  const s = computeBoard(applyCountFrom(d, CUT), { audience: 'external', version: 'all' }, NOW);
+  assert.equal(s.users.find((u) => u.id === BACK)?.returning, true);
+  assert.equal(s.retention.active.today, plain.retention.active.today + 1);
+  assert.equal(s.today.path[0].n, plain.today.path[0].n); // a reinstall, not a new install
 });

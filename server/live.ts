@@ -4,10 +4,12 @@
  * in the live feed and re-reads the full dashboard so every number moves together.
  *
  * Source: the backend's /api/admin/analytics/v2/live (Postgres rows, never any message text).
- * Same people rules as the dashboard: excluded ids never appear, team ids only under Internal,
- * nothing before COUNT_FROM.
+ * Same people rules as the dashboard (`classOf`): excluded ids never appear, our team and test phones only
+ * under Our team, nothing before the start.
  */
 import type { Config } from './config';
+import { appLabel } from './metrics';
+import { screenName } from './screens';
 import type { Audience } from './types';
 
 export type LiveKind =
@@ -57,44 +59,27 @@ export interface LiveFeed {
 /** Overlap so a row committed a moment late is not missed; the page drops ids it already has. */
 export const LIVE_OVERLAP_MS = 15_000;
 
-/** `person` (6 Nov): one account only, whichever audience it is in (team or not). */
-export function filterLive(rows: LiveRow[], cfg: Pick<Config, 'teamIds' | 'excludedIds' | 'countFrom'>, audience: Audience, person: string | null = null): LiveRow[] {
+/** An account id. Anything else is a phone that has not signed in. */
+const ACCOUNT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+type ClassOf = (id: string) => 'real' | 'team' | 'excluded' | 'deleted' | null;
+
+export function filterLive(rows: LiveRow[], cfg: Pick<Config, 'teamIds' | 'excludedIds' | 'countFrom'>, audience: Audience, classOf: ClassOf): LiveRow[] {
   const cut = cfg.countFrom ? Date.parse(cfg.countFrom) : Number.NEGATIVE_INFINITY;
   return rows.filter((r) => {
     const id = r.user.toLowerCase();
     if (cfg.excludedIds.has(id)) return false;
     if (Number.isFinite(cut) && Date.parse(r.at) < cut) return false;
-    if (person !== null) return id === person;
-    return audience === 'internal' ? cfg.teamIds.has(id) : !cfg.teamIds.has(id);
+    // A phone we know nothing about yet is not shown: it could be one of our own.
+    const cls = cfg.teamIds.has(id) ? 'team' : classOf(id) ?? (ACCOUNT.test(id) ? 'real' : null);
+    return audience === 'internal' ? cls === 'team' : cls === 'real';
   });
 }
 
-/** What one person did in the feed window, for the strip's summary line. */
-export function summarizeLive(rows: LiveRow[]) {
-  const n = (k: LiveKind, f: (r: LiveRow) => boolean = () => true) => rows.filter((r) => r.kind === k && f(r)).length;
-  const moods = new Map<string, number>();
-  for (const r of rows) if ((r.kind === 'overlay_draft' || r.kind === 'overlay_refine') && r.mood) moods.set(r.mood, (moods.get(r.mood) ?? 0) + 1);
-  return {
-    drafts: n('overlay_draft', (r) => !r.status || r.status === 'ok'),
-    noReply: n('overlay_draft', (r) => Boolean(r.status) && r.status !== 'ok'),
-    changes: n('overlay_refine'),
-    used: n('overlay_copied') + n('overlay_inserted'),
-    sentAsIs: n('overlay_sent', (r) => r.outcome === 'as_is'),
-    sessions: n('overlay_session'),
-    firstTry: n('overlay_session', (r) => r.firstTry === true),
-    messages: rows.some((r) => r.kind === 'app_event' && r.event === 'chat_turn')
-      ? n('app_event', (r) => r.event === 'chat_turn')
-      : n('chat_message'),
-    safety: n('app_event', (r) => r.event === 'chat_turn' && r.outcome === 'safety'),
-    topMood: [...moods.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
-  };
-}
-
-export async function getLive(cfg: Config, since: string | null, audience: Audience, names: Map<string, string | null>, person: string | null = null): Promise<LiveFeed> {
+export async function getLive(cfg: Config, since: string | null, audience: Audience, people: { names: () => Map<string, string | null>; classOf: ClassOf; refresh: () => Promise<unknown> }): Promise<LiveFeed> {
   if (!cfg.backendUrl || !cfg.backendAdminKey) throw new Error('backend not configured');
   const parsed = since ? Date.parse(since) : Number.NaN;
-  // One person: their whole last hour on first open; everyone: the last 10 minutes.
-  const first = person ? 60 * 60_000 : 10 * 60_000;
+  // On first open, the last hour, so a quiet moment still shows who was here.
+  const first = 60 * 60_000;
   const from = new Date((Number.isFinite(parsed) ? parsed : Date.now() - first) - LIVE_OVERLAP_MS).toISOString();
   const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2/live?since=${encodeURIComponent(from)}`, {
     headers: { 'x-admin-api-key': cfg.backendAdminKey },
@@ -102,97 +87,57 @@ export async function getLive(cfg: Config, since: string | null, audience: Audie
   });
   if (!response.ok) throw new Error(`live ${response.status}`);
   const body = (await response.json()) as { data?: { now?: string; rows?: LiveRow[]; truncated?: boolean } };
-  const rows = filterLive(Array.isArray(body.data?.rows) ? body.data.rows : [], cfg, audience, person).map((r) => ({
+  const all = Array.isArray(body.data?.rows) ? body.data.rows : [];
+  // Someone we have not seen: read the numbers once, so they are sorted by the same rules.
+  if (all.some((r) => people.classOf(r.user) === null)) await people.refresh().catch(() => undefined);
+  const names = people.names();
+  const rows = filterLive(all, cfg, audience, people.classOf).map((r) => ({
     ...r,
     name: r.name ?? names.get(r.user.toLowerCase()) ?? null,
   }));
   return { now: body.data?.now ?? new Date().toISOString(), rows, truncated: Boolean(body.data?.truncated) };
 }
 
-const sec = (ms: number | null | undefined) => (typeof ms === 'number' && ms > 0 ? ` · ${(ms / 1000).toFixed(1)} s` : '');
-const APP_NAMES: Record<string, string> = {
-  'com.whatsapp': 'WhatsApp',
-  'com.whatsapp.w4b': 'WhatsApp Business',
-  'com.instagram.android': 'Instagram',
-  'com.snapchat.android': 'Snapchat',
-};
-const inApp = (app: string | null | undefined) => (app ? ` in ${APP_NAMES[app] ?? app}` : '');
-const inMood = (r: LiveRow) => (r.refinement ? ` (${r.refinement.replace(/_/g, ' ')})` : r.mood ? ` (${r.mood})` : '');
-const words = (s: string) => s.replace(/_/g, ' ');
-const secsLong = (ms: number | null | undefined) => (typeof ms === 'number' && ms > 0 ? ` in ${Math.round(ms / 1000)} s` : '');
+const secs = (ms: number | null | undefined) => (typeof ms === 'number' && ms > 0 ? ` after ${(ms / 1000).toFixed(1)}s` : '');
+const inApp = (app: string | null | undefined) => (app ? ` in ${appLabel(app)}` : '');
 
 const APP_EVENT_TEXT: Record<string, string> = {
-  onboarding_started: 'started onboarding',
-  onboarding_completed: 'finished onboarding',
-  signup_completed: 'created an account',
+  onboarding_started: 'started setup',
+  home_first_viewed: 'finished setup',
   login_completed: 'signed in',
-  auth_failed: 'sign-in failed',
-  accessibility_permission_granted: 'turned on Accessibility',
-  accessibility_permission_not_granted: 'did not turn on Accessibility',
-  overlay_permission_granted: 'allowed display over apps',
-  overlay_permission_not_granted: 'did not allow display over apps',
-  notification_permission_granted: 'allowed notifications',
-  home_first_viewed: 'reached Home for the first time',
-  person_profile_created: 'added their first person',
+  auth_failed: 'tried to log in, it didn’t work',
+  accessibility_permission_granted: 'turned on accessibility',
+  accessibility_permission_not_granted: 'came back without turning on accessibility',
+  notification_permission_granted: 'turned on notifications',
 };
 
 /**
- * One line per row for the feed. `null` = not shown on its own (still refreshes the numbers):
- * a successful overlay model call is already shown by its "draft" row.
+ * One line per row for the feed. `null` = not shown: another row already says the same thing
+ * (model calls, failed or not, are told by the reply's own row; closing, sending and mood changes are detail).
  */
 export function describeLive(r: LiveRow): { text: string; tone: 'good' | 'bad' | 'plain' } | null {
   switch (r.kind) {
     case 'signup':
-      return { text: 'signed up', tone: 'good' };
+      return { text: 'made an account', tone: 'good' };
     case 'chat_message':
-      return { text: 'asked Wingman in the app', tone: 'plain' };
-    case 'chat_reply':
-      return { text: `got a Wingman reply${sec(r.latency)}`, tone: 'plain' };
+      return { text: 'asked Keefie something in the app', tone: 'plain' };
     case 'chat_failed':
-      return { text: 'Wingman reply failed', tone: 'bad' };
-    case 'overlay_call':
-      return null;
-    case 'overlay_failed':
-      return { text: 'overlay reply failed', tone: 'bad' };
+      return { text: 'asked in the app, the answer failed', tone: 'bad' };
     case 'overlay_draft':
-      return r.status && r.status !== 'ok'
-        ? { text: `tapped the bubble${inApp(r.app)}: no reply (${words(r.status)})`, tone: 'bad' }
-        : { text: `got an overlay draft${inMood(r)}${inApp(r.app)}${sec(r.latency)}`, tone: 'plain' };
-    case 'overlay_refine':
-      return r.refinement
-        ? { text: `switched to the ${words(r.refinement)} tab${inApp(r.app)}${sec(r.latency)}`, tone: 'plain' }
-        : { text: `switched mood to ${r.mood ?? 'another mood'}${inApp(r.app)}${sec(r.latency)}`, tone: 'plain' };
+      if (!r.status || r.status === 'ok') return { text: `got a reply${inApp(r.app)}${secs(r.latency)}`, tone: 'plain' };
+      if (r.status === 'needs_target') return { text: `tapped the bubble${inApp(r.app)}, Keefie asked which message`, tone: 'plain' };
+      if (r.status === 'no_reply') return { text: `tapped the bubble${inApp(r.app)}, nothing to answer`, tone: 'plain' };
+      return { text: `tapped the bubble${inApp(r.app)}, no reply (${r.status === 'limit_reached' ? 'limit reached' : r.status.replace(/_/g, ' ')})`, tone: 'bad' };
     case 'overlay_copied':
-      return { text: `copied ${r.option && r.option > 1 ? `option ${r.option}` : 'the first draft'}${inMood(r)}${inApp(r.app)}`, tone: 'good' };
+      return { text: `copied a reply${inApp(r.app)}`, tone: 'good' };
     case 'overlay_inserted':
-      return { text: `inserted ${r.option && r.option > 1 ? `option ${r.option}` : 'the first draft'}${inMood(r)}${inApp(r.app)}`, tone: 'good' };
-    case 'overlay_session': {
-      const n = r.drafts ?? 0;
-      const how = r.used ? (r.firstTry ? 'used the first draft' : 'used a reply after changing it') : 'left without using a reply';
-      return { text: `ended an overlay session${inApp(r.app)}: ${n} draft${n === 1 ? '' : 's'}, ${how}${secsLong(r.durationMs)}`, tone: r.used ? 'good' : 'plain' };
-    }
+      return { text: `used a reply${inApp(r.app)}`, tone: 'good' };
     case 'app_event': {
-      if (r.event === 'chat_turn') {
-        return r.outcome === 'safety'
-          ? { text: 'sent an in-app message: Safety answered it', tone: 'bad' }
-          : r.outcome === 'failed'
-            ? { text: 'sent an in-app message: it failed', tone: 'bad' }
-            : null; // answered turns already show as "asked Wingman" + "got a reply"
-      }
-      if (r.event === 'onboarding_step') return r.screen ? { text: `onboarding: ${words(r.screen)}`, tone: 'plain' } : null;
-      if (r.event === 'onboarding_permission') return r.screen ? { text: `${r.granted ? 'granted' : 'declined'} ${words(r.screen)} permission`, tone: r.granted ? 'good' : 'bad' } : null;
+      if (r.event === 'onboarding_step') return r.screen && r.screen !== 'Home' ? { text: `is on “${screenName(r.screen)}”`, tone: 'plain' } : null;
       const text = r.event ? APP_EVENT_TEXT[r.event] : undefined;
       if (!text) return null;
-      return { text, tone: /not_granted|failed/.test(r.event ?? '') ? 'bad' : r.event === 'onboarding_completed' || r.event?.endsWith('_granted') ? 'good' : 'plain' };
+      return { text, tone: /not_granted|failed/.test(r.event ?? '') ? 'bad' : r.event === 'home_first_viewed' || r.event === 'accessibility_permission_granted' ? 'good' : 'plain' };
     }
-    case 'overlay_closed':
-      return { text: `closed the bubble${inApp(r.app)}`, tone: 'plain' };
-    case 'overlay_sent':
-      return r.outcome === 'as_is'
-        ? { text: `sent Keefie's reply as-is${inApp(r.app)}`, tone: 'good' }
-        : r.outcome === 'edited'
-          ? { text: `sent Keefie's reply, edited${inApp(r.app)}`, tone: 'good' }
-          : { text: `wrote their own reply${inApp(r.app)}`, tone: 'plain' };
     default:
       return null;
   }

@@ -14,11 +14,12 @@
  */
 import { applyCountFrom } from './count-from';
 import type { Config } from './config';
+import { keepAlive } from './keep-alive';
 import { type LedgerView, ledgerError, ledgerView, refreshLedger } from './ledger';
 import { hogql, isRateLimit } from './posthog';
 import { oneReplyPerTurn } from './replies';
 import { type AccountClass, syncAccountClasses } from './posthog-sync';
-import type { Dataset } from './types';
+import type { Dataset, PhoneEvent } from './types';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -91,9 +92,10 @@ async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]>
 type ActivityRow = { id: string; hour: string; tc: string; n: number; version: string };
 type OverlayRow = {
   id: string; ts: string; tc: string; action: string; status: string; app: string; latency: number | null; cost: number | null; panel: string;
-  outcome: string; mood: string; rel: string;
+  outcome: string; mood: string; rel: string; reason?: string;
 };
-type SessionRow = { id: string; ts: string; tc: string; panel: string; taps: number | null; firstTry: number | null; used: number | null; app: string };
+type PhoneRow = Omit<PhoneEvent, 'team'> & { tc: string };
+type SessionRow = { id: string; ts: string; tc: string; panel: string; taps: number | null; firstTry: number | null; used: number | null; app: string; shown?: number | null };
 /** One onboarding screen (or granted permission) per PostHog person; uid = the account, '' before sign-in. */
 type StepRow = { pid: string; uid: string; did: string; screen: string; ts: string };
 interface Raw {
@@ -103,6 +105,8 @@ interface Raw {
   steps: StepRow[];
   /** 6 Nov: in-app messages from the ledger (none before it). */
   chatTurns?: { id: string; at: string; outcome: string }[];
+  /** 22 Dec: every phone event in the ledger (setup, bubble opens, phone-side failures). */
+  phone?: PhoneRow[];
 }
 
 /**
@@ -130,7 +134,15 @@ const state: {
   /** 7 Nov (audit): the latest backend summary read failed (older summary kept). */
   backendError: string | null;
 } = { history: null, recent: null, backend: null, backoffUntil: 0, lastError: null, backendError: null };
-let inflight: Promise<Dataset> | null = null;
+let inflight: { at: number; done: Promise<Dataset> } | null = null;
+/** Vercel can pause this instance in the middle of a read, and that read may then never finish: start a new one. */
+const STUCK_MS = 25_000;
+let posthogRead: { at: number; done: Promise<void> } | null = null;
+/** One PostHog read may use two 25 s tries per query, so give it longer before calling it stuck. */
+const POSTHOG_STUCK_MS = 120_000;
+/** Our own database has every recent row. PostHog only adds older history, so the page never waits long for it. */
+const POSTHOG_WAIT_MS = 1_000;
+const POSTHOG_FIRST_WAIT_MS = 6_000;
 
 const hourOf = (ts: string) => new Date(Math.floor(Date.parse(ts) / 3_600_000) * 3_600_000).toISOString();
 
@@ -274,6 +286,34 @@ export function knownNames(): Map<string, string | null> {
   return new Map((state.backend?.data.members ?? []).map((m) => [m.id.toLowerCase(), m.name]));
 }
 
+let accountClasses = new Map<string, AccountClass>();
+let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map<string, AccountClass> } | null = null;
+
+/**
+ * Real person, team or excluded, for an account id or for a phone that has not signed in, by the same rules as
+ * the numbers: the account behind the install decides, else whether the phone is one of our test phones.
+ * null = not read yet.
+ */
+export function classOf(id: string): AccountClass | null {
+  const key = id.toLowerCase();
+  const account = accountClasses.get(key);
+  if (account) return account;
+  const ledger = ledgerView();
+  if (!phoneClasses || phoneClasses.readAt !== ledger.readAt || phoneClasses.accounts !== accountClasses) {
+    const userOf = (f: { user: string | null; distinct: string }) => (f.user ?? ledger.links.get(f.distinct) ?? '').toLowerCase();
+    const rows = phoneRows(ledger, userOf);
+    const sent = ledger.funnel.filter((f) => f.event !== 'chat_turn');
+    const of = new Map<string, AccountClass>();
+    rows.forEach((r, i) => {
+      const distinct = sent[i].distinct.toLowerCase();
+      const cls = (r.id && accountClasses.get(r.id.toLowerCase())) || (r.tc === 'test' ? 'excluded' : r.tc === 'internal' || r.d.test_device === true ? 'team' : 'real');
+      if (cls !== 'real' || !of.has(distinct)) of.set(distinct, cls);
+    });
+    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of };
+  }
+  return phoneClasses.of.get(key) ?? null;
+}
+
 const ms = (ts: string) => Date.parse(ts.includes('T') || ts.includes('Z') ? ts : `${ts.replace(' ', 'T')}Z`);
 
 /**
@@ -291,14 +331,14 @@ export function withLedger(raw: Raw, ledger: LedgerView): Raw {
     ...ledger.overlay.filter((r) => r.action !== 'session').map((r) => ({
       id: r.user, ts: r.at, tc: tc(r.tc), action: r.action, status: r.status ?? '', app: r.app,
       latency: r.latency, cost: r.cost, panel: r.panel ?? '', outcome: r.outcome ?? '',
-      mood: r.moodApplied ?? r.mood ?? '', rel: r.relationship ?? '',
+      mood: r.moodApplied ?? r.mood ?? '', rel: r.relationship ?? '', reason: (r.action === 'inserted' ? r.failReason : r.reason) ?? '',
     })),
   ];
   const sessions: SessionRow[] = [
     ...raw.sessions.filter((r) => ms(r.ts) < overlayFrom),
     ...ledger.overlay.filter((r) => r.action === 'session').map((r) => ({
       id: r.user, ts: r.at, tc: tc(r.tc), panel: r.panel ?? '', taps: r.taps,
-      firstTry: r.firstTry === null ? null : r.firstTry ? 1 : 0, used: r.used === null ? null : r.used ? 1 : 0, app: r.app,
+      firstTry: r.firstTry === null ? null : r.firstTry ? 1 : 0, used: r.used === null ? null : r.used ? 1 : 0, app: r.app, shown: r.drafts,
     })),
   ];
   // 6 Nov (Sarthak: "47% intro video? doesn't make sense"): onboarding stays on PostHog. The app sends
@@ -324,16 +364,71 @@ export function withLedger(raw: Raw, ledger: LedgerView): Raw {
     }
   }
   if (steps.length === 0) steps.push(...ledgerSteps);
-  return { overlay, sessions, steps, activity, chatTurns };
+  return { overlay, sessions, steps, activity, chatTurns, phone: phoneRows(ledger, userOf) };
+}
+
+/**
+ * Every phone event with its install and account. From app 1.3.6 an install keeps one id until
+ * sign-out, so one signed-in event is enough to name the account behind the whole install.
+ */
+function phoneRows(ledger: LedgerView, userOf: (f: { user: string | null; distinct: string }) => string): PhoneRow[] {
+  const installOf = (f: LedgerView['funnel'][number]) => (typeof f.details?.install_id === 'string' ? f.details.install_id : f.distinct);
+  const owner = new Map<string, { user: string; at: string }>();
+  for (const f of ledger.funnel) {
+    const user = userOf(f);
+    const key = installOf(f);
+    const cur = owner.get(key);
+    if (user && (!cur || f.at < cur.at)) owner.set(key, { user, at: f.at });
+  }
+  return ledger.funnel
+    .filter((f) => f.event !== 'chat_turn')
+    .map((f) => {
+      const install = installOf(f);
+      return {
+        id: userOf(f) || owner.get(install)?.user || null,
+        install, ts: f.at, event: f.event, tc: f.tc === 'internal' || f.tc === 'test' ? f.tc : '', version: f.appVersion,
+        screen: f.screen, permission: f.permission, granted: f.granted, d: f.details ?? {},
+      };
+    });
 }
 
 /** Returns the freshest dataset this instance can give without exceeding PostHog's budget. */
 export async function getDataset(cfg: Config): Promise<Dataset> {
-  if (!inflight) inflight = refresh(cfg).finally(() => (inflight = null));
-  return inflight;
+  if (!inflight || Date.now() - inflight.at > STUCK_MS) {
+    const mine = { at: Date.now(), done: refresh(cfg).finally(() => { if (inflight === mine) inflight = null; }) };
+    inflight = mine;
+  }
+  return inflight.done;
 }
 
 let lastBuilt: { at: number; data: Dataset } | null = null;
+
+/** Goes up whenever a PostHog read ends, so the next page load includes it. */
+let posthogVersion = 0;
+let builtPosthog = 0;
+
+/** Reads what is due from PostHog. Never throws: the last good history is kept. */
+async function readPosthog(cfg: Config, start: string): Promise<void> {
+  const now = Date.now();
+  try {
+    if (!state.history || now - state.history.at >= HISTORY_MS) {
+      const raw = await queryHistory(cfg, start);
+      state.history = { at: Date.now(), since: now - OVERLAP_MS, raw };
+      state.recent = { at: Date.now(), raw: { overlay: [], activity: [], sessions: [], steps: [] } };
+      posthogVersion += 1;
+    } else if (!state.recent || now - state.recent.at >= RECENT_MS) {
+      state.recent = { at: Date.now(), raw: await queryRecent(cfg, state.history.since) };
+      posthogVersion += 1;
+    }
+    if (state.lastError !== null) posthogVersion += 1;
+    state.lastError = null;
+  } catch (error) {
+    state.lastError = error instanceof Error ? error.message : String(error);
+    state.backoffUntil = now + (isRateLimit(error) ? BACKOFF_MS : RETRY_SOON_MS);
+    posthogVersion += 1;
+    console.error('posthog refresh failed; backing off', error);
+  }
+}
 
 async function refresh(cfg: Config): Promise<Dataset> {
   const now = Date.now();
@@ -361,28 +456,20 @@ async function refresh(cfg: Config): Promise<Dataset> {
     else if (ledgerResult.status === 'fulfilled' && ledgerResult.value.error !== 'ledger not deployed') console.error('ledger refresh failed', ledgerResult.value.error);
   }
 
-  if (posthogAllowed) {
-    try {
-      if (!state.history || now - state.history.at >= HISTORY_MS) {
-        const raw = await queryHistory(cfg, start);
-        state.history = { at: Date.now(), since: now - OVERLAP_MS, raw };
-        state.recent = { at: Date.now(), raw: { overlay: [], activity: [], sessions: [], steps: [] } };
-        changed = true;
-      } else if (!state.recent || now - state.recent.at >= RECENT_MS) {
-        state.recent = { at: Date.now(), raw: await queryRecent(cfg, state.history.since) };
-        changed = true;
-      }
-      state.lastError = null;
-    } catch (error) {
-      state.lastError = error instanceof Error ? error.message : String(error);
-      state.backoffUntil = now + (isRateLimit(error) ? BACKOFF_MS : RETRY_SOON_MS);
-      console.error('posthog refresh failed; backing off', error);
+  if (posthogAllowed || posthogRead) {
+    if (!posthogRead || now - posthogRead.at > POSTHOG_STUCK_MS) {
+      const mine = { at: now, done: readPosthog(cfg, start).finally(() => { if (posthogRead === mine) posthogRead = null; }) };
+      posthogRead = mine;
+      keepAlive(mine.done);
     }
+    await Promise.race([posthogRead.done, new Promise((r) => setTimeout(r, state.history ? POSTHOG_WAIT_MS : POSTHOG_FIRST_WAIT_MS))]);
   }
+  if (posthogVersion !== builtPosthog) changed = true;
   // PostHog unavailable and never read: still serve backend numbers; PostHog-only cards show as unavailable.
   if (!state.backend) throw new Error(state.lastError ?? 'No data yet');
   if (!changed && lastBuilt) return lastBuilt.data;
 
+  const version = posthogVersion;
   const empty: Raw = { overlay: [], activity: [], sessions: [], steps: [] };
   const raw = withLedger(state.history ? merge(state.history, state.recent?.raw ?? null) : empty, ledgerView());
   const posthogAt = state.history ? Math.max(state.history.at, state.recent?.at ?? 0) : null;
@@ -392,6 +479,7 @@ async function refresh(cfg: Config): Promise<Dataset> {
     error: state.lastError,
     backendError: state.backendError,
     ledgerError: ledgerError(),
+    newestAt: newestRow(ledgerView()),
     ledgerFrom: (() => {
       const v = ledgerView();
       return [v.overlayFrom, v.funnelFrom].filter((x): x is string => x !== null).sort()[0] ?? null;
@@ -399,7 +487,15 @@ async function refresh(cfg: Config): Promise<Dataset> {
   });
   const data = applyCountFrom(built, cfg.countFrom);
   lastBuilt = { at: now, data };
+  builtPosthog = version;
   return data;
+}
+
+/** When the newest ledger row was written. */
+function newestRow(v: LedgerView): string | null {
+  let newest: string | null = null;
+  for (const r of [...v.overlay, ...v.funnel]) if (newest === null || r.recorded > newest) newest = r.recorded;
+  return newest;
 }
 
 export function assemble(
@@ -407,7 +503,7 @@ export function assemble(
   start: string,
   backend: Awaited<ReturnType<typeof fetchBackend>>,
   raw: Raw,
-  fresh: { posthogAt: string | null; backendAt: string; error: string | null; ledgerFrom: string | null; backendError?: string | null; ledgerError?: string | null },
+  fresh: { posthogAt: string | null; backendAt: string; error: string | null; ledgerFrom: string | null; backendError?: string | null; ledgerError?: string | null; newestAt?: string | null },
 ): Dataset {
   const { overlay, activity, sessions } = raw;
   const steps = reduceSteps(raw.steps);
@@ -431,8 +527,10 @@ export function assemble(
     classes.set(id, cfg.excludedIds.has(id) || flaggedTest.has(id) ? 'excluded' : cfg.teamIds.has(id) || flaggedInternal.has(id) ? 'team' : 'real');
   }
   syncAccountClasses(cfg, classes);
+  accountClasses = classes;
 
   const known = new Set(people.map((p) => p.id));
+  const team = new Set(people.filter((p) => p.team).map((p) => p.id));
   const keep = <T extends { id: string }>(rows: T[]) =>
     rows.map((r) => ({ ...r, id: r.id.toLowerCase() })).filter((r) => known.has(r.id));
   const iso = (value: string) => new Date(value.includes('T') || value.includes('Z') ? value : `${value.replace(' ', 'T')}Z`).toISOString();
@@ -462,7 +560,14 @@ export function assemble(
       ...(r.outcome ? { sentOutcome: r.outcome } : {}),
       ...(r.mood ? { mood: r.mood } : {}),
       ...(r.rel ? { relationship: r.rel } : {}),
+      ...(r.reason ? { reason: r.reason } : {}),
     })),
+    // Phones that never signed in stay (that is the point); accounts we don't count are dropped.
+    phone: (raw.phone ?? [])
+      .map((r) => ({ ...r, id: r.id?.toLowerCase() ?? null }))
+      .filter((r) => r.tc !== 'test' && (r.id === null || known.has(r.id)))
+      .map(({ tc, ...r }) => ({ ...r, ts: iso(r.ts), team: r.id ? team.has(r.id) : tc === 'internal' })),
+    newestAt: fresh.newestAt ?? null,
     sessions: keep(sessions).map((r) => ({
       id: r.id,
       ts: iso(r.ts),
@@ -471,6 +576,7 @@ export function assemble(
       firstTry: r.firstTry === null ? null : Number(r.firstTry) === 1,
       used: r.used === null ? null : Number(r.used) === 1,
       app: r.app,
+      shown: r.shown ?? null,
     })),
     aiCost: keep(backend.facts.filter((f) => f.kind === 'usage' && typeof f.cost === 'number').map((f) => ({ id: f.user, at: f.at, cost: f.cost as number }))),
     versions: latestVersions(keep(activity).map((r) => ({ id: r.id, hour: iso(r.hour), version: r.version }))),
