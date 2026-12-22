@@ -132,3 +132,16 @@ test('the dashboard starts at the fixed moment, and COUNT_FROM can only move it 
   assert.equal(startFrom('not a date'), STARTS_AT);
   assert.equal(startFrom('2027-01-05T10:00:00+05:30'), '2027-01-05T10:00:00+05:30');
 });
+
+test('an older account back after the reset is counted as active even when only its phone says so', () => {
+  const d = dataset();
+  const BACK = 'dddddddd-0000-4000-8000-00000000000d';
+  d.people.push({ id: BACK, name: 'Back', signupAt: before, team: false });
+  d.phone = [{ id: BACK, install: 'i-back', ts: afterTs, event: 'first_open' }, { id: BACK, install: 'i-back', ts: afterTs, event: 'screen_viewed' }]
+    .map((e) => ({ ...e, team: false, version: '1.3.6', screen: null, permission: null, granted: null, d: {} }));
+  const plain = computeBoard(applyCountFrom(dataset(), CUT), { audience: 'external', version: 'all' }, NOW);
+  const s = computeBoard(applyCountFrom(d, CUT), { audience: 'external', version: 'all' }, NOW);
+  assert.equal(s.users.find((u) => u.id === BACK)?.returning, true);
+  assert.equal(s.retention.active.today, plain.retention.active.today + 1);
+  assert.equal(s.today.path[0].n, plain.today.path[0].n); // a reinstall, not a new install
+});

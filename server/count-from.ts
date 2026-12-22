@@ -28,6 +28,8 @@ export function applyCountFrom(data: Dataset, countFrom: string | null): Dataset
   const chatTurns = (data.chatTurns ?? []).filter((r) => after(r.at));
   const overlayCalls = data.overlayCalls.filter((r) => after(r.at));
   const phone = (data.phone ?? []).filter((r) => after(r.ts));
+  // Opening screens, or a bubble tap that failed, may be all the phone has to say about someone: they were still here.
+  const signedInPhones = phone.flatMap((r) => (r.id ? [{ id: r.id }] : []));
   // Activity comes in one-hour buckets [hour, hour + 1h). Sources align them differently (PostHog
   // on UTC hours, backend rows on IST hours, i.e. :30 UTC), so judge each bucket by its own span:
   // wholly after the cutoff = kept; wholly before = dropped; straddling it = kept only if that user
@@ -35,7 +37,7 @@ export function applyCountFrom(data: Dataset, countFrom: string | null): Dataset
   // alone never makes someone active.
   const HOUR = 3_600_000;
   const laterBucket = new Set(data.activity.filter((r) => Date.parse(r.hour) >= cut).map((r) => r.id));
-  const exactAfter = new Set([...overlay, ...sessions, ...aiCost, ...chatReplies, ...chatTurns, ...overlayCalls].map((r) => r.id));
+  const exactAfter = new Set([...overlay, ...sessions, ...aiCost, ...chatReplies, ...chatTurns, ...overlayCalls, ...signedInPhones].map((r) => r.id));
   const activity = data.activity.filter((r) => {
     const h = Date.parse(r.hour);
     if (h >= cut) return true;
@@ -51,6 +53,7 @@ export function applyCountFrom(data: Dataset, countFrom: string | null): Dataset
     ...chatReplies.map((r) => r.id),
     ...chatTurns.map((r) => r.id),
     ...overlayCalls.map((r) => r.id),
+    ...signedInPhones.map((r) => r.id),
   ]);
   const people = data.people
     .filter((p) => newSince.has(p.id) || activeSince.has(p.id))
