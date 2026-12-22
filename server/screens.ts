@@ -39,6 +39,8 @@ const FAIL: Record<string, string> = {
   rate_limited: 'Too many taps at once', parse_error: 'Reply came back broken', signed_out: 'They were signed out', stale_target: 'The chat changed while waiting',
   unsupported: 'App not supported', server: 'Keefie’s server couldn’t write it',
 };
+const NOT_PUT: Record<string, string> = { no_message_box: 'no message box found', not_chat_app: 'they had left the chat', set_text_refused: 'the app refused the text', unknown: 'reason not known' };
+export const notPutName = (r: string) => NOT_PUT[r] ?? words(r).toLowerCase();
 export const failName = (r: string) => FAIL[r] ?? capital(words(r).toLowerCase());
 
 const MAKERS: Record<string, string> = { xiaomi: 'Xiaomi', redmi: 'Xiaomi', poco: 'Xiaomi', oppo: 'Oppo', vivo: 'Vivo', iqoo: 'Vivo', oneplus: 'OnePlus', realme: 'Realme', samsung: 'Samsung', hmd: 'HMD', hmd_global: 'HMD', google: 'Google' };

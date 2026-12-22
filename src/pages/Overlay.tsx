@@ -88,6 +88,7 @@ export function OverlayPage(props: PageProps) {
           { n: one(d.touches), label: 'touches per visit to the bubble' },
           { n: usd(d.costPerReply), label: `cost per reply${d.costTotal ? ` · ${usd(d.costTotal)} in total` : ''}` },
         ]} />
+        {d.notPut > 0 && <p className="sub">{plural(d.notPut, 'reply', 'replies')} couldn’t be put in the chat box, so Keefie copied it instead: {d.whyNotPut.map((w) => `${w.label} (${w.n})`).join(', ')}.</p>}
       </section>
 
       <section className="card">

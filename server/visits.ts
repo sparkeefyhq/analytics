@@ -30,6 +30,8 @@ export interface Visit {
   first: boolean;
   inserted: boolean;
   copied: boolean;
+  /** Why the phone could not put the reply in the chat box. Keefie then copies it for them instead. */
+  notPut: string | null;
   /** Touches inside the bubble, where the app reported them. */
   touches: number | null;
   /** The wait for the first reply shown. */
@@ -43,6 +45,7 @@ type Row = { id: string; at: number; panel: string; app: string } & (
   | { kind: 'session'; s: Dataset['sessions'][number] }
   | { kind: 'open' }
   | { kind: 'fail'; reason: string; wait: number }
+  | { kind: 'not_put'; reason: string }
 );
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -52,6 +55,7 @@ function phoneRow(e: PhoneEvent): Row | null {
   const base = { id: e.id, at: t(e.ts), panel: text(e.d.panel), app: text(e.d.app) };
   if (e.event === 'overlay_opened') return { ...base, kind: 'open' };
   if (e.event === 'overlay_reply_failed') return { ...base, kind: 'fail', reason: text(e.d.reason) || 'server', wait: typeof e.d.wait_ms === 'number' ? e.d.wait_ms : 0 };
+  if (e.event === 'overlay_insert_failed') return { ...base, kind: 'not_put', reason: text(e.d.reason) || 'unknown' };
   if (e.event === 'limit_reached' && e.d.surface === 'overlay') return { ...base, kind: 'fail', reason: 'limit', wait: 0 };
   return null;
 }
@@ -91,7 +95,7 @@ export function buildVisits(data: Pick<Dataset, 'overlay' | 'sessions' | 'phone'
 
 function toVisit(rows: Row[]): Visit | null {
   // A late "sent" or "closed" row on its own is the tail of something already counted, not a tap.
-  if (!rows.some((r) => r.kind !== 'use' || r.e.action === 'draft' || r.e.action === 'refine')) return null;
+  if (!rows.some((r) => (r.kind === 'use' ? r.e.action === 'draft' || r.e.action === 'refine' : r.kind !== 'not_put'))) return null;
 
   const fails = rows.filter((r): r is Extract<Row, { kind: 'fail' }> => r.kind === 'fail');
   // The backend can finish a reply after the phone gave up on it: the person never saw that one.
@@ -101,7 +105,7 @@ function toVisit(rows: Row[]): Visit | null {
   };
   const v: Visit = {
     id: rows[0].id, start: rows[0].at, end: rows[rows.length - 1].at, app: rows.find((r) => r.app)?.app ?? '',
-    result: 'closed', reason: null, used: false, first: false, inserted: false, copied: false, touches: null, waitMs: null, moods: [], relationship: null,
+    result: 'closed', reason: null, used: false, first: false, inserted: false, copied: false, notPut: null, touches: null, waitMs: null, moods: [], relationship: null,
   };
   let shown = 0;
   let asked = 0;
@@ -110,6 +114,7 @@ function toVisit(rows: Row[]): Visit | null {
   let summary: Dataset['sessions'][number] | null = null;
   for (const r of rows) {
     if (r.kind === 'session') summary = r.s;
+    if (r.kind === 'not_put') v.notPut = r.reason;
     if (r.kind !== 'use') continue;
     const e = r.e;
     if (e.action === 'draft' || e.action === 'refine') {

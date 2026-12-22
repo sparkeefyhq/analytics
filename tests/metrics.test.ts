@@ -78,3 +78,10 @@ test('cost: retries of one request are one request; older drafts are used only b
   const r = buildRequests(data, new Set(['u1']));
   assert.deepEqual(r.map((x) => [x.ok, Number(x.cost!.toFixed(4))]), [[true, 0.0003], [true, 0.0006], [false, 0.0001]]);
 });
+
+test('a reply the phone could not put in the chat was copied instead, and says why', () => {
+  const open = phone(10, 'overlay_opened', { panel: 'p', app: 'com.whatsapp' });
+  const v = visits([ev(9.9, 'draft', { panel: 'p' }), ev(9, 'copied', { panel: 'p' })], [open, phone(9, 'overlay_insert_failed', { panel: 'p', app: 'com.whatsapp', reason: 'no_message_box' })])[0];
+  assert.deepEqual([v.result, v.used, v.inserted, v.copied, v.notPut], ['reply', true, false, true, 'no_message_box']);
+  assert.equal(visits([], [phone(9, 'overlay_insert_failed', { panel: 'q', reason: 'unknown' })]).length, 0); // the tail of an older tap
+});

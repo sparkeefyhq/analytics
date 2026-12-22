@@ -146,6 +146,8 @@ var FAIL = {
   unsupported: "App not supported",
   server: "Keefie\u2019s server couldn\u2019t write it"
 };
+var NOT_PUT = { no_message_box: "no message box found", not_chat_app: "they had left the chat", set_text_refused: "the app refused the text", unknown: "reason not known" };
+var notPutName = (r) => NOT_PUT[r] ?? words(r).toLowerCase();
 var failName = (r) => FAIL[r] ?? capital(words(r).toLowerCase());
 var MAKERS = { xiaomi: "Xiaomi", redmi: "Xiaomi", poco: "Xiaomi", oppo: "Oppo", vivo: "Vivo", iqoo: "Vivo", oneplus: "OnePlus", realme: "Realme", samsung: "Samsung", hmd: "HMD", hmd_global: "HMD", google: "Google" };
 var makerName = (m) => MAKERS[m.toLowerCase()] ?? capital(words(m));
@@ -361,6 +363,7 @@ function phoneRow(e) {
   const base = { id: e.id, at: t3(e.ts), panel: text(e.d.panel), app: text(e.d.app) };
   if (e.event === "overlay_opened") return { ...base, kind: "open" };
   if (e.event === "overlay_reply_failed") return { ...base, kind: "fail", reason: text(e.d.reason) || "server", wait: typeof e.d.wait_ms === "number" ? e.d.wait_ms : 0 };
+  if (e.event === "overlay_insert_failed") return { ...base, kind: "not_put", reason: text(e.d.reason) || "unknown" };
   if (e.event === "limit_reached" && e.d.surface === "overlay") return { ...base, kind: "fail", reason: "limit", wait: 0 };
   return null;
 }
@@ -396,7 +399,7 @@ function buildVisits(data) {
   return groups.map(toVisit).filter((v) => v !== null).sort((a, b) => a.start - b.start);
 }
 function toVisit(rows) {
-  if (!rows.some((r) => r.kind !== "use" || r.e.action === "draft" || r.e.action === "refine")) return null;
+  if (!rows.some((r) => r.kind === "use" ? r.e.action === "draft" || r.e.action === "refine" : r.kind !== "not_put")) return null;
   const fails = rows.filter((r) => r.kind === "fail");
   const gaveUp = (e) => {
     const began = t3(e.ts) - (e.latency ?? 0);
@@ -413,6 +416,7 @@ function toVisit(rows) {
     first: false,
     inserted: false,
     copied: false,
+    notPut: null,
     touches: null,
     waitMs: null,
     moods: [],
@@ -425,6 +429,7 @@ function toVisit(rows) {
   let summary = null;
   for (const r of rows) {
     if (r.kind === "session") summary = r.s;
+    if (r.kind === "not_put") v.notPut = r.reason;
     if (r.kind !== "use") continue;
     const e = r.e;
     if (e.action === "draft" || e.action === "refine") {
@@ -576,6 +581,8 @@ function overlay(w, from, requests) {
     costPerReply: avg(total, paid.filter((r) => r.ok).length),
     costTotal: total,
     why: tally(v.filter((x) => x.result === "failed").map((x) => failName(x.reason ?? "server"))),
+    notPut: count((x) => x.notPut !== null),
+    whyNotPut: tally(v.filter((x) => x.notPut !== null).map((x) => notPutName(x.notPut))),
     apps: [...apps.entries()].map(([app, l]) => ({ app: appLabel(app), people: uniq(l, (x) => x.id), taps: l.length, failed: l.filter((x) => x.result === "failed").length, replies: l.filter((x) => x.result === "reply").length, used: l.filter((x) => x.used).length })).sort((a, b) => b.taps - a.taps)
   };
 }

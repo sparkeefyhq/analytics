@@ -7,7 +7,7 @@
 import { buildInstalls, type Install } from './installs';
 import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
-import { checkpointOf, CHECKPOINTS, failName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE } from './screens';
+import { checkpointOf, CHECKPOINTS, failName, notPutName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE } from './screens';
 import type { Audience, Dataset, Sources } from './types';
 import { buildVisits, type Visit } from './visits';
 
@@ -56,6 +56,9 @@ export interface OverlayBoard {
   costPerReply: number | null;
   costTotal: number;
   why: Bar[];
+  /** Replies the phone could not put in the chat box, and why. Keefie copied these instead. */
+  notPut: number;
+  whyNotPut: Bar[];
   apps: { app: string; people: number; taps: number; failed: number; replies: number; used: number }[];
 }
 export interface InappBoard {
@@ -248,6 +251,8 @@ function overlay(w: World, from: number, requests: ReturnType<typeof buildReques
     p50: quantile(waits(v), 0.5), p95: quantile(waits(v), 0.95),
     costPerReply: avg(total, paid.filter((r) => r.ok).length), costTotal: total,
     why: tally(v.filter((x) => x.result === 'failed').map((x) => failName(x.reason ?? 'server'))),
+    notPut: count((x) => x.notPut !== null),
+    whyNotPut: tally(v.filter((x) => x.notPut !== null).map((x) => notPutName(x.notPut!))),
     apps: [...apps.entries()]
       .map(([app, l]) => ({ app: appLabel(app), people: uniq(l, (x) => x.id), taps: l.length, failed: l.filter((x) => x.result === 'failed').length, replies: l.filter((x) => x.result === 'reply').length, used: l.filter((x) => x.used).length }))
       .sort((a, b) => b.taps - a.taps),
