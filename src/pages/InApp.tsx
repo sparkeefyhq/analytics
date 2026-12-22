@@ -19,10 +19,12 @@ export function InAppPage(props: PageProps) {
           <h2>What happened to each message</h2>
           {d.messages === 0 ? <Empty>Waiting for the first message.</Empty>
             : <Bars items={[{ label: 'Answered', n: d.answered }, { label: 'Safety reply', n: d.safety }, { label: 'Failed', n: d.failed }]} text={(b) => `${int(b.n)} (${share(b.n, d.messages)})`} />}
+          <p className="note">Counted when Keefie’s server answers. If the internet drops, the app doesn’t tell us, so that message is missing here or shows as answered.</p>
         </section>
         <section className="card">
           <h2>Screens people open</h2>
           {d.screens.length === 0 ? <Empty>Screen visits arrive with app 1.3.6. Waiting for the first one.</Empty> : <Bars items={d.screens} text={(b) => plural(b.n, 'person', 'people')} />}
+          <p className="note">The chat and streak tabs count as Home. A chat counts once it is opened.</p>
         </section>
       </div>
     </>
