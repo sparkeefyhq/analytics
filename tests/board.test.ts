@@ -158,6 +158,16 @@ test('a returning person\'s phone is named properly, with its model', () => {
   assert.equal(computePerson(data, OLD, NOW)!.phone, 'Samsung SM-A528B');
 });
 
+test('the add person steps count once as "Add a person", and only after Home', () => {
+  const data = load();
+  const view = (id: string, at: string, screen: string) => ({ id, install: `i-${id}`, ts: day2(at), event: 'screen_viewed', team: false, version: '1.3.6', screen, permission: null, granted: null, d: {} });
+  const row = () => computeBoard(data, { audience: 'external', version: 'all' }, NOW).inapp.all.screens.find((s) => s.label === 'Add a person');
+  data.phone = [view(OLD, '08:31', 'PersonName')];
+  assert.equal(row(), undefined);
+  data.phone = [view(OLD, '08:30', 'Home'), view(OLD, '08:31', 'RelationshipSelect'), view(OLD, '08:32', 'PersonName'), view(OLD, '08:33', 'Traits')];
+  assert.equal(row()?.n, 1);
+});
+
 test('our own team and test phones are only under "Our team"', () => {
   const b = computeBoard(load(), { audience: 'internal', version: 'all' }, NOW);
   assert.deepEqual(b.users.map((u) => u.name), ['Tee']);

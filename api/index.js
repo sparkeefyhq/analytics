@@ -125,6 +125,7 @@ var OLD = {
   ProfilePicture: "Their picture",
   Privacy: "Privacy"
 };
+var ADD_PERSON = /* @__PURE__ */ new Set(["AddContactFlow", "RelationshipSelect", "PersonName", "GenderSelect", "Traits", "OnboardingQuestion", "ProfilePicture"]);
 var APP = { AIChat: "Chat with Keefie", Settings: "Settings", Profile: "Profile" };
 var words = (s) => s.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
 var capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -593,10 +594,15 @@ function overlay(w, from, requests) {
 function inapp(w, from) {
   const turns = (w.data.chatTurns ?? []).filter((r) => w.ids.has(r.id) && t4(r.at) >= from);
   const phone = w.phone.filter((e) => t4(e.ts) >= from);
+  const homeAt = /* @__PURE__ */ new Map();
+  for (const e of w.phone) if (e.event === "screen_viewed" && e.screen === "Home") homeAt.set(e.id, Math.min(homeAt.get(e.id) ?? Infinity, t4(e.ts)));
   const seen = /* @__PURE__ */ new Map();
   for (const e of phone) {
-    if (e.event !== "screen_viewed" || !e.screen || isSetupScreen(e.screen) && e.screen !== "Home") continue;
-    (seen.get(e.screen) ?? seen.set(e.screen, /* @__PURE__ */ new Set()).get(e.screen)).add(e.id);
+    if (e.event !== "screen_viewed" || !e.screen) continue;
+    const adding = ADD_PERSON.has(e.screen) && t4(e.ts) >= (homeAt.get(e.id) ?? Infinity);
+    if (!adding && isSetupScreen(e.screen) && e.screen !== "Home") continue;
+    const label = adding ? "Add a person" : screenName(e.screen);
+    (seen.get(label) ?? seen.set(label, /* @__PURE__ */ new Set()).get(label)).add(e.id);
   }
   return {
     people: uniq(turns, (r) => r.id),
@@ -606,7 +612,7 @@ function inapp(w, from) {
     failed: turns.filter((r) => r.outcome === "failed").length,
     copied: phone.filter((e) => e.event === "chat_reply_copied").length,
     limit: uniq(phone.filter((e) => e.event === "limit_reached" && e.d.surface !== "overlay"), (e) => e.id),
-    screens: [...seen.entries()].map(([s, who]) => ({ label: screenName(s), n: who.size })).sort((a, b) => b.n - a.n).slice(0, 10)
+    screens: [...seen.entries()].map(([label, who]) => ({ label, n: who.size })).sort((a, b) => b.n - a.n).slice(0, 10)
   };
 }
 var activeBetween = (w, first, last) => [...w.active.values()].filter((days) => [...days.keys()].some((d) => d >= first && d <= last)).length;

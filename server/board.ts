@@ -7,7 +7,7 @@
 import { buildInstalls, type Install } from './installs';
 import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
-import { checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE } from './screens';
+import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE } from './screens';
 import type { Audience, Dataset, Sources } from './types';
 import { buildVisits, type Visit } from './visits';
 
@@ -263,17 +263,22 @@ function inapp(w: World, from: number): InappBoard {
   const turns = (w.data.chatTurns ?? []).filter((r) => w.ids.has(r.id) && t(r.at) >= from);
   const phone = w.phone.filter((e) => t(e.ts) >= from);
   // Setup screens are Onboarding's; Home counts here because people come back to it.
+  const homeAt = new Map<string, number>();
+  for (const e of w.phone) if (e.event === 'screen_viewed' && e.screen === 'Home') homeAt.set(e.id!, Math.min(homeAt.get(e.id!) ?? Infinity, t(e.ts)));
   const seen = new Map<string, Set<string>>();
   for (const e of phone) {
-    if (e.event !== 'screen_viewed' || !e.screen || (isSetupScreen(e.screen) && e.screen !== 'Home')) continue;
-    (seen.get(e.screen) ?? seen.set(e.screen, new Set()).get(e.screen)!).add(e.id!);
+    if (e.event !== 'screen_viewed' || !e.screen) continue;
+    const adding = ADD_PERSON.has(e.screen) && t(e.ts) >= (homeAt.get(e.id!) ?? Infinity);
+    if (!adding && isSetupScreen(e.screen) && e.screen !== 'Home') continue;
+    const label = adding ? 'Add a person' : screenName(e.screen);
+    (seen.get(label) ?? seen.set(label, new Set()).get(label)!).add(e.id!);
   }
   return {
     people: uniq(turns, (r) => r.id), messages: turns.length,
     answered: turns.filter((r) => r.outcome === 'answered').length, safety: turns.filter((r) => r.outcome === 'safety').length, failed: turns.filter((r) => r.outcome === 'failed').length,
     copied: phone.filter((e) => e.event === 'chat_reply_copied').length,
     limit: uniq(phone.filter((e) => e.event === 'limit_reached' && e.d.surface !== 'overlay'), (e) => e.id!),
-    screens: [...seen.entries()].map(([s, who]) => ({ label: screenName(s), n: who.size })).sort((a, b) => b.n - a.n).slice(0, 10),
+    screens: [...seen.entries()].map(([label, who]) => ({ label, n: who.size })).sort((a, b) => b.n - a.n).slice(0, 10),
   };
 }
 

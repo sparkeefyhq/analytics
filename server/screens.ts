@@ -23,6 +23,8 @@ const OLD: Record<string, string> = {
   OverlayVideo: 'Bubble video', RelationshipSelect: 'Relationship', PersonName: 'Their name', GenderSelect: 'Their gender', Traits: 'Their traits',
   OnboardingQuestion: 'Question', ProfilePicture: 'Their picture', Privacy: 'Privacy',
 };
+/** Adding a person inside the app opens the same screens older apps had in setup. After Home they mean "Add a person". */
+export const ADD_PERSON = new Set(['AddContactFlow', 'RelationshipSelect', 'PersonName', 'GenderSelect', 'Traits', 'OnboardingQuestion', 'ProfilePicture']);
 const APP: Record<string, string> = { AIChat: 'Chat with Keefie', Settings: 'Settings', Profile: 'Profile' };
 const words = (s: string) => s.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
