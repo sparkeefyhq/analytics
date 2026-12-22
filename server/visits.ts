@@ -10,7 +10,8 @@
  *   reply     Keefie showed a reply.
  *   failed    Something went wrong and no reply was shown (the phone or the backend says why).
  *   no_answer Not a fault: Keefie asked which message to answer, or there was nothing to answer.
- *   closed    The bubble was opened and closed before anything came back.
+ *   closed    The bubble was closed before a reply was on screen. Keefie prepares a reply while it still asks for
+ *             context, so the backend may have answered; the phone's own count of replies shown decides.
  */
 import type { Dataset, PhoneEvent } from './types';
 
@@ -133,6 +134,11 @@ function toVisit(rows: Row[]): Visit | null {
       if (e.action === 'inserted') v.inserted = true;
       else v.copied = true;
     }
+  }
+  // The phone counted no reply on screen: whatever the backend prepared was never seen.
+  if (summary?.shown === 0 && !v.used && summary.used !== true) {
+    shown = 0;
+    v.waitMs = null;
   }
   if (summary) {
     v.touches = summary.taps;

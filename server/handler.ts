@@ -4,6 +4,7 @@ import { config } from './config';
 import { classOf, getDataset, knownNames } from './dataset';
 import { googleClientId, googleEmail } from './google';
 import { getLive } from './live';
+import { keepAlive } from './keep-alive';
 import { pendingSync } from './posthog-sync';
 import { checkTruth, lastTruth } from './truth';
 import type { Audience } from './types';
@@ -69,7 +70,7 @@ export async function handle(request: Request): Promise<Response> {
       body.sources.database = truth ? { status: truth.status, checkedAt: truth.checkedAt, differences: truth.status === 'mismatch' ? truth.diffs.length : 0 } : null;
       // Finish a running PostHog account sync before the serverless instance is frozen (bounded wait).
       const sync = pendingSync();
-      if (sync) await Promise.race([sync, new Promise((r) => setTimeout(r, 8000))]);
+      if (sync && !keepAlive(sync)) await Promise.race([sync, new Promise((r) => setTimeout(r, 8000))]);
       return json(body);
     } catch (error) {
       console.error('dashboard failed', error);

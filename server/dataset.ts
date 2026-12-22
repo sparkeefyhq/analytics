@@ -14,6 +14,7 @@
  */
 import { applyCountFrom } from './count-from';
 import type { Config } from './config';
+import { keepAlive } from './keep-alive';
 import { type LedgerView, ledgerError, ledgerView, refreshLedger } from './ledger';
 import { hogql, isRateLimit } from './posthog';
 import { oneReplyPerTurn } from './replies';
@@ -94,7 +95,7 @@ type OverlayRow = {
   outcome: string; mood: string; rel: string; reason?: string;
 };
 type PhoneRow = Omit<PhoneEvent, 'team'> & { tc: string };
-type SessionRow = { id: string; ts: string; tc: string; panel: string; taps: number | null; firstTry: number | null; used: number | null; app: string };
+type SessionRow = { id: string; ts: string; tc: string; panel: string; taps: number | null; firstTry: number | null; used: number | null; app: string; shown?: number | null };
 /** One onboarding screen (or granted permission) per PostHog person; uid = the account, '' before sign-in. */
 type StepRow = { pid: string; uid: string; did: string; screen: string; ts: string };
 interface Raw {
@@ -133,7 +134,15 @@ const state: {
   /** 7 Nov (audit): the latest backend summary read failed (older summary kept). */
   backendError: string | null;
 } = { history: null, recent: null, backend: null, backoffUntil: 0, lastError: null, backendError: null };
-let inflight: Promise<Dataset> | null = null;
+let inflight: { at: number; done: Promise<Dataset> } | null = null;
+/** Vercel can pause this instance in the middle of a read, and that read may then never finish: start a new one. */
+const STUCK_MS = 25_000;
+let posthogRead: { at: number; done: Promise<void> } | null = null;
+/** One PostHog read may use two 25 s tries per query, so give it longer before calling it stuck. */
+const POSTHOG_STUCK_MS = 120_000;
+/** Our own database has every recent row. PostHog only adds older history, so the page never waits long for it. */
+const POSTHOG_WAIT_MS = 1_000;
+const POSTHOG_FIRST_WAIT_MS = 6_000;
 
 const hourOf = (ts: string) => new Date(Math.floor(Date.parse(ts) / 3_600_000) * 3_600_000).toISOString();
 
@@ -329,7 +338,7 @@ export function withLedger(raw: Raw, ledger: LedgerView): Raw {
     ...raw.sessions.filter((r) => ms(r.ts) < overlayFrom),
     ...ledger.overlay.filter((r) => r.action === 'session').map((r) => ({
       id: r.user, ts: r.at, tc: tc(r.tc), panel: r.panel ?? '', taps: r.taps,
-      firstTry: r.firstTry === null ? null : r.firstTry ? 1 : 0, used: r.used === null ? null : r.used ? 1 : 0, app: r.app,
+      firstTry: r.firstTry === null ? null : r.firstTry ? 1 : 0, used: r.used === null ? null : r.used ? 1 : 0, app: r.app, shown: r.drafts,
     })),
   ];
   // 6 Nov (Sarthak: "47% intro video? doesn't make sense"): onboarding stays on PostHog. The app sends
@@ -385,11 +394,41 @@ function phoneRows(ledger: LedgerView, userOf: (f: { user: string | null; distin
 
 /** Returns the freshest dataset this instance can give without exceeding PostHog's budget. */
 export async function getDataset(cfg: Config): Promise<Dataset> {
-  if (!inflight) inflight = refresh(cfg).finally(() => (inflight = null));
-  return inflight;
+  if (!inflight || Date.now() - inflight.at > STUCK_MS) {
+    const mine = { at: Date.now(), done: refresh(cfg).finally(() => { if (inflight === mine) inflight = null; }) };
+    inflight = mine;
+  }
+  return inflight.done;
 }
 
 let lastBuilt: { at: number; data: Dataset } | null = null;
+
+/** Goes up whenever a PostHog read ends, so the next page load includes it. */
+let posthogVersion = 0;
+let builtPosthog = 0;
+
+/** Reads what is due from PostHog. Never throws: the last good history is kept. */
+async function readPosthog(cfg: Config, start: string): Promise<void> {
+  const now = Date.now();
+  try {
+    if (!state.history || now - state.history.at >= HISTORY_MS) {
+      const raw = await queryHistory(cfg, start);
+      state.history = { at: Date.now(), since: now - OVERLAP_MS, raw };
+      state.recent = { at: Date.now(), raw: { overlay: [], activity: [], sessions: [], steps: [] } };
+      posthogVersion += 1;
+    } else if (!state.recent || now - state.recent.at >= RECENT_MS) {
+      state.recent = { at: Date.now(), raw: await queryRecent(cfg, state.history.since) };
+      posthogVersion += 1;
+    }
+    if (state.lastError !== null) posthogVersion += 1;
+    state.lastError = null;
+  } catch (error) {
+    state.lastError = error instanceof Error ? error.message : String(error);
+    state.backoffUntil = now + (isRateLimit(error) ? BACKOFF_MS : RETRY_SOON_MS);
+    posthogVersion += 1;
+    console.error('posthog refresh failed; backing off', error);
+  }
+}
 
 async function refresh(cfg: Config): Promise<Dataset> {
   const now = Date.now();
@@ -417,28 +456,20 @@ async function refresh(cfg: Config): Promise<Dataset> {
     else if (ledgerResult.status === 'fulfilled' && ledgerResult.value.error !== 'ledger not deployed') console.error('ledger refresh failed', ledgerResult.value.error);
   }
 
-  if (posthogAllowed) {
-    try {
-      if (!state.history || now - state.history.at >= HISTORY_MS) {
-        const raw = await queryHistory(cfg, start);
-        state.history = { at: Date.now(), since: now - OVERLAP_MS, raw };
-        state.recent = { at: Date.now(), raw: { overlay: [], activity: [], sessions: [], steps: [] } };
-        changed = true;
-      } else if (!state.recent || now - state.recent.at >= RECENT_MS) {
-        state.recent = { at: Date.now(), raw: await queryRecent(cfg, state.history.since) };
-        changed = true;
-      }
-      state.lastError = null;
-    } catch (error) {
-      state.lastError = error instanceof Error ? error.message : String(error);
-      state.backoffUntil = now + (isRateLimit(error) ? BACKOFF_MS : RETRY_SOON_MS);
-      console.error('posthog refresh failed; backing off', error);
+  if (posthogAllowed || posthogRead) {
+    if (!posthogRead || now - posthogRead.at > POSTHOG_STUCK_MS) {
+      const mine = { at: now, done: readPosthog(cfg, start).finally(() => { if (posthogRead === mine) posthogRead = null; }) };
+      posthogRead = mine;
+      keepAlive(mine.done);
     }
+    await Promise.race([posthogRead.done, new Promise((r) => setTimeout(r, state.history ? POSTHOG_WAIT_MS : POSTHOG_FIRST_WAIT_MS))]);
   }
+  if (posthogVersion !== builtPosthog) changed = true;
   // PostHog unavailable and never read: still serve backend numbers; PostHog-only cards show as unavailable.
   if (!state.backend) throw new Error(state.lastError ?? 'No data yet');
   if (!changed && lastBuilt) return lastBuilt.data;
 
+  const version = posthogVersion;
   const empty: Raw = { overlay: [], activity: [], sessions: [], steps: [] };
   const raw = withLedger(state.history ? merge(state.history, state.recent?.raw ?? null) : empty, ledgerView());
   const posthogAt = state.history ? Math.max(state.history.at, state.recent?.at ?? 0) : null;
@@ -456,6 +487,7 @@ async function refresh(cfg: Config): Promise<Dataset> {
   });
   const data = applyCountFrom(built, cfg.countFrom);
   lastBuilt = { at: now, data };
+  builtPosthog = version;
   return data;
 }
 
@@ -544,6 +576,7 @@ export function assemble(
       firstTry: r.firstTry === null ? null : Number(r.firstTry) === 1,
       used: r.used === null ? null : Number(r.used) === 1,
       app: r.app,
+      shown: r.shown ?? null,
     })),
     aiCost: keep(backend.facts.filter((f) => f.kind === 'usage' && typeof f.cost === 'number').map((f) => ({ id: f.user, at: f.at, cost: f.cost as number }))),
     versions: latestVersions(keep(activity).map((r) => ({ id: r.id, hour: iso(r.hour), version: r.version }))),

@@ -65,6 +65,15 @@ test('a late "sent" on its own is not another tap; a session summary fills in wh
   assert.deepEqual([v.length, v[0].used, v[0].first, v[0].touches], [1, true, true, 3]);
 });
 
+test('a reply prepared in the background but never on screen is a closed tap, not a reply', () => {
+  const sum = (shown: number | null, used = false) => [{ id: 'u1', ts: at(9), panel: 'p', taps: 1, firstTry: false, used, app: 'com.whatsapp', shown }];
+  const tap = (shown: number | null, used = false) => visits([ev(10, 'draft', { panel: 'p', latency: 900 })], [], sum(shown, used))[0];
+  assert.deepEqual([tap(0).result, tap(0).waitMs], ['closed', null]);
+  assert.deepEqual([tap(1).result, tap(1).waitMs], ['reply', 900]);
+  assert.equal(tap(null).result, 'reply'); // older apps do not say
+  assert.equal(tap(0, true).result, 'reply'); // used, so it was seen
+});
+
 test('cost: retries of one request are one request; older drafts are used only before the backend started', () => {
   const data = {
     overlay: [ev(1200, 'draft', { cost: 0.0003 }), ev(300, 'draft', { cost: 0.9 })],

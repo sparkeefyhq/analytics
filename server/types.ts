@@ -67,6 +67,8 @@ export interface Dataset {
     taps: number | null;
     firstTry: boolean | null;
     used: boolean | null;
+    /** Replies the person actually saw, counted by the phone. null = not reported. */
+    shown?: number | null;
     app: string;
   }[];
   /** In-app model calls with cost, from the backend's ai_call_telemetry. */

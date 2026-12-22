@@ -449,6 +449,10 @@ function toVisit(rows) {
       else v.copied = true;
     }
   }
+  if (summary?.shown === 0 && !v.used && summary.used !== true) {
+    shown = 0;
+    v.waitMs = null;
+  }
   if (summary) {
     v.touches = summary.taps;
     if (summary.used === true && !v.used) {
@@ -1006,6 +1010,15 @@ function funnelAfter(steps, cut, newSince) {
   return steps.filter((s) => (first.get(s.id) ?? 0) >= cut && (!s.account || newSince.has(s.id)));
 }
 
+// server/keep-alive.ts
+function keepAlive(work) {
+  const holder = globalThis[Symbol.for("@vercel/request-context")];
+  const waitUntil = holder?.get?.()?.waitUntil;
+  if (!waitUntil) return false;
+  waitUntil(work.catch(() => void 0));
+  return true;
+}
+
 // server/ledger.ts
 var LEDGER_OVERLAP_MS = 3e4;
 var state = {
@@ -1220,6 +1233,11 @@ var RETRY_SOON_MS = 3e4;
 var OVERLAP_MS = 2 * 6e4;
 var state2 = { history: null, recent: null, backend: null, backoffUntil: 0, lastError: null, backendError: null };
 var inflight = null;
+var STUCK_MS = 25e3;
+var posthogRead = null;
+var POSTHOG_STUCK_MS = 12e4;
+var POSTHOG_WAIT_MS = 1e3;
+var POSTHOG_FIRST_WAIT_MS = 6e3;
 var hourOf = (ts) => new Date(Math.floor(Date.parse(ts) / 36e5) * 36e5).toISOString();
 function baseFilter(cfg, start) {
   const excluded = [...cfg.excludedIds].filter((id) => UUID.test(id));
@@ -1398,7 +1416,8 @@ function withLedger(raw, ledger) {
       taps: r.taps,
       firstTry: r.firstTry === null ? null : r.firstTry ? 1 : 0,
       used: r.used === null ? null : r.used ? 1 : 0,
-      app: r.app
+      app: r.app,
+      shown: r.drafts
     }))
   ];
   const ledgerSteps = [];
@@ -1447,10 +1466,38 @@ function phoneRows(ledger, userOf) {
   });
 }
 async function getDataset(cfg) {
-  if (!inflight) inflight = refresh(cfg).finally(() => inflight = null);
-  return inflight;
+  if (!inflight || Date.now() - inflight.at > STUCK_MS) {
+    const mine = { at: Date.now(), done: refresh(cfg).finally(() => {
+      if (inflight === mine) inflight = null;
+    }) };
+    inflight = mine;
+  }
+  return inflight.done;
 }
 var lastBuilt = null;
+var posthogVersion = 0;
+var builtPosthog = 0;
+async function readPosthog(cfg, start) {
+  const now = Date.now();
+  try {
+    if (!state2.history || now - state2.history.at >= HISTORY_MS) {
+      const raw = await queryHistory(cfg, start);
+      state2.history = { at: Date.now(), since: now - OVERLAP_MS, raw };
+      state2.recent = { at: Date.now(), raw: { overlay: [], activity: [], sessions: [], steps: [] } };
+      posthogVersion += 1;
+    } else if (!state2.recent || now - state2.recent.at >= RECENT_MS) {
+      state2.recent = { at: Date.now(), raw: await queryRecent(cfg, state2.history.since) };
+      posthogVersion += 1;
+    }
+    if (state2.lastError !== null) posthogVersion += 1;
+    state2.lastError = null;
+  } catch (error) {
+    state2.lastError = error instanceof Error ? error.message : String(error);
+    state2.backoffUntil = now + (isRateLimit(error) ? BACKOFF_MS : RETRY_SOON_MS);
+    posthogVersion += 1;
+    console.error("posthog refresh failed; backing off", error);
+  }
+}
 async function refresh(cfg) {
   const now = Date.now();
   const start = /^\d{4}-\d{2}-\d{2}$/.test(cfg.dataStart) ? cfg.dataStart : "2026-09-11";
@@ -1473,26 +1520,20 @@ async function refresh(cfg) {
     if (ledgerResult.status === "fulfilled" && ledgerResult.value.ok) changed = true;
     else if (ledgerResult.status === "fulfilled" && ledgerResult.value.error !== "ledger not deployed") console.error("ledger refresh failed", ledgerResult.value.error);
   }
-  if (posthogAllowed) {
-    try {
-      if (!state2.history || now - state2.history.at >= HISTORY_MS) {
-        const raw2 = await queryHistory(cfg, start);
-        state2.history = { at: Date.now(), since: now - OVERLAP_MS, raw: raw2 };
-        state2.recent = { at: Date.now(), raw: { overlay: [], activity: [], sessions: [], steps: [] } };
-        changed = true;
-      } else if (!state2.recent || now - state2.recent.at >= RECENT_MS) {
-        state2.recent = { at: Date.now(), raw: await queryRecent(cfg, state2.history.since) };
-        changed = true;
-      }
-      state2.lastError = null;
-    } catch (error) {
-      state2.lastError = error instanceof Error ? error.message : String(error);
-      state2.backoffUntil = now + (isRateLimit(error) ? BACKOFF_MS : RETRY_SOON_MS);
-      console.error("posthog refresh failed; backing off", error);
+  if (posthogAllowed || posthogRead) {
+    if (!posthogRead || now - posthogRead.at > POSTHOG_STUCK_MS) {
+      const mine = { at: now, done: readPosthog(cfg, start).finally(() => {
+        if (posthogRead === mine) posthogRead = null;
+      }) };
+      posthogRead = mine;
+      keepAlive(mine.done);
     }
+    await Promise.race([posthogRead.done, new Promise((r) => setTimeout(r, state2.history ? POSTHOG_WAIT_MS : POSTHOG_FIRST_WAIT_MS))]);
   }
+  if (posthogVersion !== builtPosthog) changed = true;
   if (!state2.backend) throw new Error(state2.lastError ?? "No data yet");
   if (!changed && lastBuilt) return lastBuilt.data;
+  const version = posthogVersion;
   const empty = { overlay: [], activity: [], sessions: [], steps: [] };
   const raw = withLedger(state2.history ? merge(state2.history, state2.recent?.raw ?? null) : empty, ledgerView());
   const posthogAt = state2.history ? Math.max(state2.history.at, state2.recent?.at ?? 0) : null;
@@ -1510,6 +1551,7 @@ async function refresh(cfg) {
   });
   const data = applyCountFrom(built, cfg.countFrom);
   lastBuilt = { at: now, data };
+  builtPosthog = version;
   return data;
 }
 function newestRow(v) {
@@ -1576,7 +1618,8 @@ function assemble(cfg, start, backend, raw, fresh) {
       taps: r.taps === null ? null : Number(r.taps),
       firstTry: r.firstTry === null ? null : Number(r.firstTry) === 1,
       used: r.used === null ? null : Number(r.used) === 1,
-      app: r.app
+      app: r.app,
+      shown: r.shown ?? null
     })),
     aiCost: keep(backend.facts.filter((f) => f.kind === "usage" && typeof f.cost === "number").map((f) => ({ id: f.user, at: f.at, cost: f.cost }))),
     versions: latestVersions(keep(activity).map((r) => ({ id: r.id, hour: iso(r.hour), version: r.version }))),
@@ -1899,7 +1942,7 @@ async function handle(request) {
       const truth = lastTruth();
       body.sources.database = truth ? { status: truth.status, checkedAt: truth.checkedAt, differences: truth.status === "mismatch" ? truth.diffs.length : 0 } : null;
       const sync = pendingSync();
-      if (sync) await Promise.race([sync, new Promise((r) => setTimeout(r, 8e3))]);
+      if (sync && !keepAlive(sync)) await Promise.race([sync, new Promise((r) => setTimeout(r, 8e3))]);
       return json(body);
     } catch (error) {
       console.error("dashboard failed", error);
