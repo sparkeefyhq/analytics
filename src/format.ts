@@ -1,16 +1,29 @@
-export const int = (n: number | null | undefined) => (n === null || n === undefined ? '–' : Math.round(n).toLocaleString('en-US'));
-export const pct = (n: number | null | undefined, digits = 1) => (n === null || n === undefined ? '–' : `${n.toFixed(digits)}%`);
-export const signedPct = (n: number | null | undefined, digits = 0) =>
-  n === null || n === undefined ? null : `${n >= 0 ? '+' : ''}${n.toFixed(digits)}%`;
-export const dec = (n: number | null | undefined, digits = 1) => (n === null || n === undefined ? '–' : n.toFixed(digits));
-export function usd(n: number | null | undefined) {
-  if (n === null || n === undefined) return '–';
-  if (n === 0) return '$0.00';
-  if (Math.abs(n) < 0.01) return `$${n.toFixed(4)}`;
-  if (Math.abs(n) < 1) return `$${n.toFixed(3)}`;
-  return `$${n.toFixed(2)}`;
+export const int = (n: number) => Math.round(n).toLocaleString('en-IN');
+/** A share as words people read: "–" when there is nothing to divide by; one decimal only for small, uneven shares. */
+export function share(n: number, d: number) {
+  if (!d) return '–';
+  const p = (n / d) * 100;
+  return p > 0 && p < 10 && Math.abs(p - Math.round(p)) >= 0.05 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`;
 }
-export const secs = (ms: number | null | undefined) => (ms === null || ms === undefined ? '–' : `${(ms / 1000).toFixed(2)}s`);
+export const one = (n: number | null) => (n === null ? '–' : n.toFixed(1));
+export const secs = (ms: number | null) => (ms === null ? '–' : `${(ms / 1000).toFixed(1)}s`);
+export function howLong(ms: number | null) {
+  if (ms === null) return '–';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  const h = Math.floor(s / 3600);
+  return h < 48 ? `${h}h ${Math.round((s % 3600) / 60)}m` : `${Math.round(h / 24)} days`;
+}
+export function usd(n: number | null) {
+  if (n === null) return '–';
+  if (n === 0) return '$0';
+  return n < 0.1 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+}
+export const plural = (n: number, one_: string, many: string) => `${int(n)} ${n === 1 ? one_ : many}`;
+/** "23 Dec, 8:02 pm" on India time. */
+export const istTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 
 export function ago(iso: string, now = Date.now()) {
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
@@ -19,19 +32,7 @@ export function ago(iso: string, now = Date.now()) {
   const h = Math.round(m / 60);
   if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`;
   const d = Math.round(h / 24);
-  return d === 1 ? 'Yesterday' : `${d} days ago`;
-}
-
-/** Turns a screen id like "AccessibilityPermission" or "notification_permission" into words. */
-export function humanStep(step: string | null) {
-  if (!step) return null;
-  return step
-    .replace(/_screen_viewed$/, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/\bScreen\b/i, '')
-    .trim()
-    .replace(/^\w/, (c) => c.toUpperCase());
+  return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
 /**

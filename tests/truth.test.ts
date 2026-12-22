@@ -23,16 +23,10 @@ function account(id: string, p: Partial<TruthAccount> = {}): TruthAccount {
 
 function user(id: string, p: { drafts?: number; asIs?: number; own?: number; inserted?: number; messages?: number | null; returning?: boolean; team?: boolean } = {}): RosterUser {
   return {
-    id, name: null, team: p.team ?? false, returning: p.returning ?? false, signupAt: '2026-11-06T16:40:00Z', version: null, lastActive: null, activeDays: 0, days: [],
-    journey: { firstOpen: '', setupAt: null, firstDraftAt: null, firstActAt: null, repeatAt: null, repeat: 'na', lastScreen: null, screens: 0, permissions: [] },
-    overlay: {
-      sessions: 0, drafts: p.drafts ?? 0, delivered: 0, failed: 0, copied: 0, inserted: p.inserted ?? 0, sent: { asIs: p.asIs ?? 0, edited: 0, own: p.own ?? 0 },
-      firstTryPct: null, usedPct: null, medianLatency: null, cost: 0, apps: [], moods: [], relationships: [],
-    },
-    app: { replies: 0, cost: 0, messages: p.messages === undefined ? 0 : p.messages, answered: null, safety: null, failed: null },
-    quota: { month: '2026-11', drafts: 0, draftCap: 100, answers: 0, answerCap: 40 },
-    flags: [],
-  } as RosterUser;
+    id, returning: p.returning ?? false,
+    overlay: { drafts: p.drafts ?? 0, copied: 0, inserted: p.inserted ?? 0, sent: { asIs: p.asIs ?? 0, edited: 0, own: p.own ?? 0 } },
+    app: { messages: p.messages === undefined ? 0 : p.messages },
+  };
 }
 
 const raw = (accounts: TruthAccount[]): TruthRaw => ({ generatedAt: new Date(NOW).toISOString(), from: LAUNCH_AT, accounts });

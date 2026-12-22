@@ -27,6 +27,7 @@ export function applyCountFrom(data: Dataset, countFrom: string | null): Dataset
   const chatReplies = data.chatReplies.filter((r) => after(r.at));
   const chatTurns = (data.chatTurns ?? []).filter((r) => after(r.at));
   const overlayCalls = data.overlayCalls.filter((r) => after(r.at));
+  const phone = (data.phone ?? []).filter((r) => after(r.ts));
   // Activity comes in one-hour buckets [hour, hour + 1h). Sources align them differently (PostHog
   // on UTC hours, backend rows on IST hours, i.e. :30 UTC), so judge each bucket by its own span:
   // wholly after the cutoff = kept; wholly before = dropped; straddling it = kept only if that user
@@ -69,6 +70,8 @@ export function applyCountFrom(data: Dataset, countFrom: string | null): Dataset
     chatReplies,
     chatTurns,
     overlayCalls,
+    // A phone installed before the cutoff has no "first open" left here, so it never counts as an install.
+    phone,
     // Onboarding screens have no time: only accounts created after the cutoff.
     onboarding: data.onboarding.filter((r) => newSince.has(r.id)),
     // Funnel: people whose first onboarding screen came after the cutoff; accounts must also be new.

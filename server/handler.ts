@@ -1,12 +1,11 @@
-import { canSeeConversations, canSeeOverlayChats, clearCookie, emailAllowed, getSession, normaliseEmail, passwordMatches, sessionCookie } from './auth';
+import { clearCookie, emailAllowed, getSession, normaliseEmail, passwordMatches, sessionCookie } from './auth';
+import { computeBoard, computePerson } from './board';
 import { config } from './config';
 import { getDataset, knownNames } from './dataset';
 import { getLive } from './live';
-import { computeSnapshot } from './metrics';
 import { pendingSync } from './posthog-sync';
 import { checkTruth, lastTruth } from './truth';
-import { getUserDetail, isUserId } from './user-detail';
-import type { Audience, Filters, Range, Surface } from './types';
+import type { Audience } from './types';
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
@@ -30,14 +29,11 @@ export async function handle(request: Request): Promise<Response> {
     return json({
       authenticated: Boolean(session),
       email: session?.email ?? null,
-      founder: session ? canSeeOverlayChats(session.email) : false,
     });
   }
 
   // 16 Nov: the founder overlay chat reader (raw chat lines straight from prod) was removed
   // for security. /api/overlay-chats* now falls through to 404.
-
-
   if (path === '/api/login' && method === 'POST') {
     let body: { email?: unknown; password?: unknown } = {};
     try {
@@ -56,15 +52,11 @@ export async function handle(request: Request): Promise<Response> {
 
   if (path === '/api/dashboard' && method === 'GET') {
     if (!(await getSession(request))) return json({ error: 'Sign in required' }, 401);
-    const filters: Filters = {
-      range: pick<Range>(url.searchParams.get('range'), ['1d', '7d', '30d', 'all'], '30d'),
-      surface: pick<Surface>(url.searchParams.get('surface'), ['combined', 'overlay', 'app'], 'combined'),
-      audience: pick<Audience>(url.searchParams.get('audience'), ['external', 'internal'], 'external'),
-      version: /^(all|\d+(\.\d+){0,3})$/.test(url.searchParams.get('version') ?? '') ? (url.searchParams.get('version') as string) : 'all',
-    };
+    const audience = pick<Audience>(url.searchParams.get('audience'), ['external', 'internal'], 'external');
+    const version = /^(all|\d+(\.\d+){0,3})$/.test(url.searchParams.get('version') ?? '') ? (url.searchParams.get('version') as string) : 'all';
     try {
       const data = await getDataset(config());
-      const body = computeSnapshot(data, filters, config());
+      const body = computeBoard(data, { audience, version });
       // 7 Nov: compare with the production database (re-read at most every 30 s; bounded wait).
       await Promise.race([checkTruth(config(), data), new Promise((r) => setTimeout(r, 3000))]);
       const truth = lastTruth();
@@ -83,8 +75,7 @@ export async function handle(request: Request): Promise<Response> {
     if (!(await getSession(request))) return json({ error: 'Sign in required' }, 401);
     const audience = pick<Audience>(url.searchParams.get('audience'), ['external', 'internal'], 'external');
     try {
-      const person = url.searchParams.get('user');
-      return json(await getLive(config(), url.searchParams.get('since'), audience, knownNames(), isUserId(person) ? person.toLowerCase() : null));
+      return json(await getLive(config(), url.searchParams.get('since'), audience, knownNames()));
     } catch (error) {
       console.error('live failed', error);
       return json({ error: 'Live feed unavailable' }, 503);
@@ -102,12 +93,18 @@ export async function handle(request: Request): Promise<Response> {
     }
   }
 
+  // 22 Dec: what one person did. Their chats, email and city are no longer read anywhere in this app.
   if (path === '/api/user' && method === 'GET') {
-    const session = await getSession(request);
-    if (!session) return json({ error: 'Sign in required' }, 401);
-    const id = url.searchParams.get('id');
-    if (!isUserId(id)) return json({ error: 'id must be a user id' }, 400);
-    return json(await getUserDetail(config(), id, { private: canSeeConversations(session.email) }));
+    if (!(await getSession(request))) return json({ error: 'Sign in required' }, 401);
+    const id = url.searchParams.get('id')?.toLowerCase() ?? '';
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return json({ error: 'id must be a user id' }, 400);
+    try {
+      const person = computePerson(await getDataset(config()), id);
+      return person ? json(person) : json({ error: 'Nobody with this id is being counted' }, 404);
+    } catch (error) {
+      console.error('person failed', error);
+      return json({ error: 'Analytics sources are unavailable right now.' }, 503);
+    }
   }
 
   return json({ error: 'Not found' }, 404);

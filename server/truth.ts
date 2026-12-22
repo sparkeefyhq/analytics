@@ -20,7 +20,7 @@
 import type { Config } from './config';
 import { applyCountFrom } from './count-from';
 import { ledgerView } from './ledger';
-import { computeSnapshot } from './metrics';
+import { buildRoster } from './roster';
 import type { Dataset, RosterUser } from './types';
 
 /** Official launch (6 Nov 2026 02:18:16 IST): the check never looks earlier. */
@@ -109,19 +109,6 @@ async function refresh(cfg: Config, from: string, force: boolean): Promise<void>
   await inflight;
 }
 
-/**
- * Everyone (team + real), counted over the compared window only. Same dataset and same code as
- * every page; the window is cut with the same rule the launch cutoff uses (applyCountFrom).
- */
-function fullRoster(data: Dataset, cfg: Config, from: string, now: number): RosterUser[] {
-  const windowed = applyCountFrom(data, from);
-  const base = { range: 'all', surface: 'combined', version: 'all' } as const;
-  return [
-    ...computeSnapshot(windowed, { ...base, audience: 'external' }, cfg, now).roster,
-    ...computeSnapshot(windowed, { ...base, audience: 'internal' }, cfg, now).roster,
-  ];
-}
-
 const key = (d: TruthDiff) => `${d.user}|${d.field}|${d.dashboard}|${d.database}`;
 
 /** Pure comparison (exported for tests). `firstSeen` carries differences between calls. */
@@ -155,7 +142,7 @@ export function compareTruth(
       ['sent edited', u.overlay.sent.edited, a.overlay.sent.edited],
       ['sent own words', u.overlay.sent.own, a.overlay.sent.own],
     ];
-    if (u.app.messages !== null && u.app.messages !== undefined) pairs.push(['in-app messages', u.app.messages, a.app.turns]);
+    if (u.app.messages !== null) pairs.push(['in-app messages', u.app.messages, a.app.turns]);
     for (const [field, d, db] of pairs) if (d !== db) push(a.id, field, d, db);
   }
   for (const id of shown.keys()) if (!inDb.has(id)) push(id, 'in the database', 'shown', 'not found');
@@ -174,7 +161,7 @@ export async function checkTruth(cfg: Config, data: Dataset, force = false, now 
   if (!state.raw) return (state.last = { status: 'down', checkedAt: null, from: null, error: state.error, diffs: [] });
   let result: { status: 'ok' | 'settling' | 'mismatch'; diffs: TruthDiff[] };
   try {
-    result = compareTruth(fullRoster(data, cfg, state.raw.from, now), state.raw, cfg, state.firstSeen, now);
+    result = compareTruth(buildRoster(applyCountFrom(data, state.raw.from)), state.raw, cfg, state.firstSeen, now);
   } catch (e) {
     return (state.last = { status: 'down', checkedAt: null, from: state.raw.from, error: e instanceof Error ? e.message : String(e), diffs: [] });
   }

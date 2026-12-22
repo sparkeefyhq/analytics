@@ -14,12 +14,16 @@ export interface LedgerOverlay {
   status: string | null; latency: number | null; cost: number | null; panel: string | null; outcome: string | null;
   mood: string | null; moodApplied: string | null; refinement: string | null; relationship: string | null; option: number | null;
   taps: number | null; firstTry: boolean | null; used: boolean | null; drafts: number | null; durationMs: number | null;
+  /** Why a reply failed, from the backend. Absent on older backends. */
+  reason?: string | null; failReason?: string | null;
 }
 export interface LedgerFunnel {
   id: string; distinct: string; user: string | null; event: string; at: string; recorded: string; tc: string;
   screen: string | null; permission: string | null; granted: boolean | null; appVersion: string | null;
   /** chat_turn: answered / safety / failed. Absent on older backends. */
   outcome?: string | null;
+  /** 22 Dec (app 1.3.6): the event's other properties: install id, phone, screen time, failure reason... */
+  details?: Record<string, unknown> | null;
 }
 
 /** Re-read this much before the newest row seen: a batch committed a moment late is not missed (ids de-duplicate). */

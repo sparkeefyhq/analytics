@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { applyCountFrom } from '../server/count-from';
 import { assemble, withLedger } from '../server/dataset';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
-import { computeSnapshot } from '../server/metrics';
+import { computeBoard } from '../server/board';
 
 // 6 Nov: our own ledger replaces PostHog from its first row on; the dashboard's numbers built from it
 // must say exactly what happened (session by session), with no double counting at the seam.
@@ -15,8 +15,7 @@ const NOW = Date.parse('2026-11-06T12:00:00Z');
 const t = (min: number) => new Date(Date.parse('2026-11-06T10:00:00Z') + min * 60_000).toISOString();
 const cfgFull = {
   posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '',
-  backendUrl: '', backendAdminKey: '', overlayChatsDbUrl: '', teamIds: new Set<string>(), excludedIds: new Set<string>(),
-  infraMonthlyUsd: 0, revenueMonthlyUsd: 0, costTargetPerMau: 0.4, onboardingBenchmark: 45, latencySlaMs: 3000, failureSlaPct: 3,
+  backendUrl: '', backendAdminKey: '', teamIds: new Set<string>(), excludedIds: new Set<string>(),
   dataStart: '2026-09-11', countFrom: COUNT_FROM,
 };
 
@@ -101,22 +100,14 @@ test('dashboard numbers from the ledger say exactly what happened', () => {
     assemble(cfgFull, '2026-09-11', backend, raw, { posthogAt: null, backendAt: new Date(NOW).toISOString(), error: null, ledgerFrom: v.funnelFrom }),
     COUNT_FROM,
   );
-  const snap = computeSnapshot(data, { range: '7d', surface: 'combined', audience: 'external', version: 'all' }, cfgFull, NOW);
-  // 3 sessions shown a draft; 1 used on the first try (A's chill draft).
-  assert.equal(snap.overlay.firstReply.total, 3);
-  assert.equal(snap.overlay.firstReply.used, 1);
-  // 2 of 3 sessions used a reply.
-  assert.equal(snap.overview.replyUse.used, 2);
-  assert.equal(snap.overview.replyUse.total, 3);
-  // Per person: A used 2 replies, B none; B's onboarding reached "done" and is joined to the account.
-  const a = snap.roster.find((r) => r.id === A);
-  const b = snap.roster.find((r) => r.id === B);
-  assert.ok(a && b);
-  assert.equal(snap.overlay.users.find((u) => u.id === A)?.used, 2);
-  assert.equal(snap.overlay.users.find((u) => u.id === B)?.used ?? 0, 0);
-  assert.equal(data.onboarding.find((s) => s.id === B)?.screen, 'done');
-  assert.ok(data.steps?.some((s) => s.id === B && s.screen === 'perm:accessibility'));
-  assert.equal(snap.sources.ledgerFrom, t(0));
+  const s = computeBoard(data, { audience: 'external', version: 'all' }, NOW);
+  // 3 taps, all answered; 2 used, 1 of them on the first try (A's chill draft).
+  assert.deepEqual([s.overlay.all.taps, s.overlay.all.replies, s.overlay.all.used, s.overlay.all.first], [3, 3, 2, 1]);
+  assert.equal(s.users.find((u) => u.id === A)?.used, 2);
+  assert.equal(s.users.find((u) => u.id === B)?.used, 0);
+  assert.equal(data.onboarding.find((x) => x.id === B)?.screen, 'done');
+  assert.ok(data.steps?.some((x) => x.id === B && x.screen === 'perm:accessibility'));
+  assert.equal(s.sources.ledgerFrom, t(0));
 });
 
 test("6 Nov (john's case): every in-app message counts, including the ones Safety answered", () => {
@@ -140,36 +131,12 @@ test("6 Nov (john's case): every in-app message counts, including the ones Safet
     assemble(cfgFull, '2026-09-11', backend, raw, { posthogAt: null, backendAt: new Date(NOW).toISOString(), error: null, ledgerFrom: v.funnelFrom }),
     COUNT_FROM,
   );
-  const snap = computeSnapshot(data, { range: '7d', surface: 'combined', audience: 'external', version: 'all' }, cfgFull, NOW);
-  const john = snap.roster.find((r) => r.id === A);
-  assert.deepEqual(
-    { messages: john?.app.messages, answered: john?.app.answered, safety: john?.app.safety, failed: john?.app.failed },
-    { messages: 8, answered: 2, safety: 6, failed: 0 },
-  );
+  const s = computeBoard(data, { audience: 'external', version: 'all' }, NOW).inapp.all;
+  assert.deepEqual([s.people, s.messages, s.answered, s.safety, s.failed], [1, 8, 2, 6, 0]);
 });
 
 test('6 Nov: every PostHog time filter says UTC (a bare toDateTime is read as IST and double counted 5.5 h)', async () => {
   const { baseFilter } = await import('../server/dataset');
   const f = baseFilter({ ...cfgFull, excludedIds: new Set() } as never, '2026-11-06 10:00:00');
   assert.match(f, /toDateTime\('2026-11-06 10:00:00', 'UTC'\)/);
-});
-
-test("6 Nov (Sarthak's screenshot): pieces of a person whose anonymous id changed mid-way never inflate 'started'", async () => {
-  const { buildFunnel, funnelPartial } = await import('../server/users');
-  const s = (id: string, screen: string, min: number, account = false) => ({ id, screen, ts: t(min), account });
-  const steps = [
-    // 2 real starts: both reach Intro video and Welcome; one goes on to Meet Keefie.
-    s('anon:a', 'IntroVideo', 0), s('anon:a', 'Welcome', 1), s('anon:a', 'MeetKeefie', 2),
-    s('anon:b', 'IntroVideo', 0), s('anon:b', 'Welcome', 1),
-    // 3 pieces: one screen each, mid-way, under fresh anonymous ids.
-    s('anon:x', 'MeetKeefie', 3), s('anon:y', 'Privacy', 4), s('anon:z', 'FounderNote', 5),
-  ];
-  const data = { steps } as never;
-  const f = { range: '7d', surface: 'combined', audience: 'external', version: 'all' } as const;
-  const funnel = buildFunnel(data, f, new Set(), 0, NOW);
-  assert.equal(funnel[0]?.label, 'Intro video');
-  assert.equal(funnel[0]?.reached, 2);
-  assert.equal(funnel[0]?.pctOfStart, 100);
-  assert.equal(funnel.find((r) => r.screen === 'MeetKeefie')?.reached, 1);
-  assert.equal(funnelPartial(data, f, new Set(), 0, NOW), 3);
 });

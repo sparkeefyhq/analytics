@@ -18,7 +18,7 @@ import { type LedgerView, ledgerError, ledgerView, refreshLedger } from './ledge
 import { hogql, isRateLimit } from './posthog';
 import { oneReplyPerTurn } from './replies';
 import { type AccountClass, syncAccountClasses } from './posthog-sync';
-import type { Dataset } from './types';
+import type { Dataset, PhoneEvent } from './types';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -91,8 +91,9 @@ async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]>
 type ActivityRow = { id: string; hour: string; tc: string; n: number; version: string };
 type OverlayRow = {
   id: string; ts: string; tc: string; action: string; status: string; app: string; latency: number | null; cost: number | null; panel: string;
-  outcome: string; mood: string; rel: string;
+  outcome: string; mood: string; rel: string; reason?: string;
 };
+type PhoneRow = Omit<PhoneEvent, 'team'> & { tc: string };
 type SessionRow = { id: string; ts: string; tc: string; panel: string; taps: number | null; firstTry: number | null; used: number | null; app: string };
 /** One onboarding screen (or granted permission) per PostHog person; uid = the account, '' before sign-in. */
 type StepRow = { pid: string; uid: string; did: string; screen: string; ts: string };
@@ -103,6 +104,8 @@ interface Raw {
   steps: StepRow[];
   /** 6 Nov: in-app messages from the ledger (none before it). */
   chatTurns?: { id: string; at: string; outcome: string }[];
+  /** 22 Dec: every phone event in the ledger (setup, bubble opens, phone-side failures). */
+  phone?: PhoneRow[];
 }
 
 /**
@@ -291,7 +294,7 @@ export function withLedger(raw: Raw, ledger: LedgerView): Raw {
     ...ledger.overlay.filter((r) => r.action !== 'session').map((r) => ({
       id: r.user, ts: r.at, tc: tc(r.tc), action: r.action, status: r.status ?? '', app: r.app,
       latency: r.latency, cost: r.cost, panel: r.panel ?? '', outcome: r.outcome ?? '',
-      mood: r.moodApplied ?? r.mood ?? '', rel: r.relationship ?? '',
+      mood: r.moodApplied ?? r.mood ?? '', rel: r.relationship ?? '', reason: (r.action === 'inserted' ? r.failReason : r.reason) ?? '',
     })),
   ];
   const sessions: SessionRow[] = [
@@ -324,7 +327,32 @@ export function withLedger(raw: Raw, ledger: LedgerView): Raw {
     }
   }
   if (steps.length === 0) steps.push(...ledgerSteps);
-  return { overlay, sessions, steps, activity, chatTurns };
+  return { overlay, sessions, steps, activity, chatTurns, phone: phoneRows(ledger, userOf) };
+}
+
+/**
+ * Every phone event with its install and account. From app 1.3.6 an install keeps one id until
+ * sign-out, so one signed-in event is enough to name the account behind the whole install.
+ */
+function phoneRows(ledger: LedgerView, userOf: (f: { user: string | null; distinct: string }) => string): PhoneRow[] {
+  const installOf = (f: LedgerView['funnel'][number]) => (typeof f.details?.install_id === 'string' ? f.details.install_id : f.distinct);
+  const owner = new Map<string, { user: string; at: string }>();
+  for (const f of ledger.funnel) {
+    const user = userOf(f);
+    const key = installOf(f);
+    const cur = owner.get(key);
+    if (user && (!cur || f.at < cur.at)) owner.set(key, { user, at: f.at });
+  }
+  return ledger.funnel
+    .filter((f) => f.event !== 'chat_turn')
+    .map((f) => {
+      const install = installOf(f);
+      return {
+        id: userOf(f) || owner.get(install)?.user || null,
+        install, ts: f.at, event: f.event, tc: f.tc === 'internal' || f.tc === 'test' ? f.tc : '', version: f.appVersion,
+        screen: f.screen, permission: f.permission, granted: f.granted, d: f.details ?? {},
+      };
+    });
 }
 
 /** Returns the freshest dataset this instance can give without exceeding PostHog's budget. */
@@ -392,6 +420,7 @@ async function refresh(cfg: Config): Promise<Dataset> {
     error: state.lastError,
     backendError: state.backendError,
     ledgerError: ledgerError(),
+    newestAt: newestRow(ledgerView()),
     ledgerFrom: (() => {
       const v = ledgerView();
       return [v.overlayFrom, v.funnelFrom].filter((x): x is string => x !== null).sort()[0] ?? null;
@@ -402,12 +431,19 @@ async function refresh(cfg: Config): Promise<Dataset> {
   return data;
 }
 
+/** When the newest ledger row was written. */
+function newestRow(v: LedgerView): string | null {
+  let newest: string | null = null;
+  for (const r of [...v.overlay, ...v.funnel]) if (newest === null || r.recorded > newest) newest = r.recorded;
+  return newest;
+}
+
 export function assemble(
   cfg: Config,
   start: string,
   backend: Awaited<ReturnType<typeof fetchBackend>>,
   raw: Raw,
-  fresh: { posthogAt: string | null; backendAt: string; error: string | null; ledgerFrom: string | null; backendError?: string | null; ledgerError?: string | null },
+  fresh: { posthogAt: string | null; backendAt: string; error: string | null; ledgerFrom: string | null; backendError?: string | null; ledgerError?: string | null; newestAt?: string | null },
 ): Dataset {
   const { overlay, activity, sessions } = raw;
   const steps = reduceSteps(raw.steps);
@@ -433,6 +469,7 @@ export function assemble(
   syncAccountClasses(cfg, classes);
 
   const known = new Set(people.map((p) => p.id));
+  const team = new Set(people.filter((p) => p.team).map((p) => p.id));
   const keep = <T extends { id: string }>(rows: T[]) =>
     rows.map((r) => ({ ...r, id: r.id.toLowerCase() })).filter((r) => known.has(r.id));
   const iso = (value: string) => new Date(value.includes('T') || value.includes('Z') ? value : `${value.replace(' ', 'T')}Z`).toISOString();
@@ -462,7 +499,14 @@ export function assemble(
       ...(r.outcome ? { sentOutcome: r.outcome } : {}),
       ...(r.mood ? { mood: r.mood } : {}),
       ...(r.rel ? { relationship: r.rel } : {}),
+      ...(r.reason ? { reason: r.reason } : {}),
     })),
+    // Phones that never signed in stay (that is the point); accounts we don't count are dropped.
+    phone: (raw.phone ?? [])
+      .map((r) => ({ ...r, id: r.id?.toLowerCase() ?? null }))
+      .filter((r) => r.tc !== 'test' && (r.id === null || known.has(r.id)))
+      .map(({ tc, ...r }) => ({ ...r, ts: iso(r.ts), team: r.id ? team.has(r.id) : tc === 'internal' })),
+    newestAt: fresh.newestAt ?? null,
     sessions: keep(sessions).map((r) => ({
       id: r.id,
       ts: iso(r.ts),
