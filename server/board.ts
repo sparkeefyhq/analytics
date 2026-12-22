@@ -278,7 +278,7 @@ function inapp(w: World, from: number): InappBoard {
     answered: turns.filter((r) => r.outcome === 'answered').length, safety: turns.filter((r) => r.outcome === 'safety').length, failed: turns.filter((r) => r.outcome === 'failed').length,
     copied: phone.filter((e) => e.event === 'chat_reply_copied').length,
     limit: uniq(phone.filter((e) => e.event === 'limit_reached' && e.d.surface !== 'overlay'), (e) => e.id!),
-    screens: [...seen.entries()].map(([label, who]) => ({ label, n: who.size })).sort((a, b) => b.n - a.n).slice(0, 10),
+    screens: [...seen.entries()].map(([label, who]) => ({ label, n: who.size })).sort((a, b) => b.n - a.n),
   };
 }
 

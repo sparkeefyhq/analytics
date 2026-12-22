@@ -126,7 +126,20 @@ var OLD = {
   Privacy: "Privacy"
 };
 var ADD_PERSON = /* @__PURE__ */ new Set(["AddContactFlow", "RelationshipSelect", "PersonName", "GenderSelect", "Traits", "OnboardingQuestion", "ProfilePicture"]);
-var APP = { AIChat: "Chat with Keefie", Settings: "Settings", Profile: "Profile" };
+var APP = {
+  AIChat: "Chat with Keefie",
+  Settings: "Settings",
+  Profile: "Their own profile",
+  YourInfo: "Their own info",
+  PeopleProfile: "A person\u2019s profile",
+  AllProfiles: "All people",
+  EditPerson: "Edit a person",
+  CalendarFull: "Full calendar",
+  CalendarAddSheet: "Add or edit an event",
+  UpcomingEvents: "Upcoming events",
+  ImportChats: "Import chats",
+  Notifications: "Notifications"
+};
 var words = (s) => s.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
 var capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 var setupIndex = new Map(SETUP.map(([s], i) => [s, i]));
@@ -612,7 +625,7 @@ function inapp(w, from) {
     failed: turns.filter((r) => r.outcome === "failed").length,
     copied: phone.filter((e) => e.event === "chat_reply_copied").length,
     limit: uniq(phone.filter((e) => e.event === "limit_reached" && e.d.surface !== "overlay"), (e) => e.id),
-    screens: [...seen.entries()].map(([label, who]) => ({ label, n: who.size })).sort((a, b) => b.n - a.n).slice(0, 10)
+    screens: [...seen.entries()].map(([label, who]) => ({ label, n: who.size })).sort((a, b) => b.n - a.n)
   };
 }
 var activeBetween = (w, first, last) => [...w.active.values()].filter((days) => [...days.keys()].some((d) => d >= first && d <= last)).length;
