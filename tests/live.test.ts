@@ -16,8 +16,8 @@ test('live feed: same people rules as the dashboard', () => {
     row('4', REAL, '2026-11-05T20:00:00Z'), // before COUNT_FROM
     row('5', REAL.toUpperCase(), '2026-11-06T09:00:03Z'),
   ];
-  assert.deepEqual(filterLive(rows, cfg, 'external').map((r) => r.id), ['1', '5']);
-  assert.deepEqual(filterLive(rows, cfg, 'internal').map((r) => r.id), ['2']);
+  assert.deepEqual(filterLive(rows, cfg, 'external', () => null).map((r) => r.id), ['1', '5']);
+  assert.deepEqual(filterLive(rows, cfg, 'internal', () => null).map((r) => r.id), ['2']);
 });
 
 test('live feed: plain words, and one line per thing that happened', () => {
@@ -30,4 +30,13 @@ test('live feed: plain words, and one line per thing that happened', () => {
   assert.equal(says({ kind: 'app_event', event: 'onboarding_step', screen: 'TryKeefie' }), 'is on “Try Keefie”');
   assert.equal(describeLive(row('b', REAL, at, { kind: 'overlay_draft', status: 'needs_target' }))?.tone, 'plain'); // asking which message is not a fault
   assert.equal(describeLive(row('c', REAL, at, { kind: 'overlay_draft', status: 'failed' }))?.tone, 'bad');
+});
+
+test('22 Dec: our test phones never show as "Someone new" under Real people', () => {
+  const at = '2026-11-06T09:00:00Z';
+  const kinds: Record<string, 'real' | 'team' | 'excluded'> = { anon_real: 'real', anon_ours: 'team', anon_bot: 'excluded', [REAL]: 'team' };
+  const classOf = (id: string) => kinds[id] ?? null;
+  const rows = ['anon_real', 'anon_ours', 'anon_bot', 'anon_unknown', REAL].map((u) => row(u, u, at));
+  assert.deepEqual(filterLive(rows, cfg, 'external', classOf).map((r) => r.id), ['anon_real']);
+  assert.deepEqual(filterLive(rows, cfg, 'internal', classOf).map((r) => r.id), ['anon_ours', REAL]); // an account our own traffic marked as team
 });

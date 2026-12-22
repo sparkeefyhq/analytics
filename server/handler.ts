@@ -1,7 +1,7 @@
 import { clearCookie, emailAllowed, getSession, newNonce, readNonce, sessionCookie } from './auth';
 import { computeBoard, computePerson } from './board';
 import { config } from './config';
-import { getDataset, knownNames } from './dataset';
+import { classOf, getDataset, knownNames } from './dataset';
 import { googleClientId, googleEmail } from './google';
 import { getLive } from './live';
 import { pendingSync } from './posthog-sync';
@@ -81,7 +81,7 @@ export async function handle(request: Request): Promise<Response> {
     if (!(await getSession(request))) return json({ error: 'Sign in required' }, 401);
     const audience = pick<Audience>(url.searchParams.get('audience'), ['external', 'internal'], 'external');
     try {
-      return json(await getLive(config(), url.searchParams.get('since'), audience, knownNames()));
+      return json(await getLive(config(), url.searchParams.get('since'), audience, { names: knownNames, classOf, refresh: () => getDataset(config()) }));
     } catch (error) {
       console.error('live failed', error);
       return json({ error: 'Live feed unavailable' }, 503);

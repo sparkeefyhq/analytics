@@ -4,8 +4,8 @@
  * in the live feed and re-reads the full dashboard so every number moves together.
  *
  * Source: the backend's /api/admin/analytics/v2/live (Postgres rows, never any message text).
- * Same people rules as the dashboard: excluded ids never appear, team ids only under Internal,
- * nothing before COUNT_FROM.
+ * Same people rules as the dashboard (`classOf`): excluded ids never appear, our team and test phones only
+ * under Our team, nothing before the start.
  */
 import type { Config } from './config';
 import { appLabel } from './metrics';
@@ -59,17 +59,23 @@ export interface LiveFeed {
 /** Overlap so a row committed a moment late is not missed; the page drops ids it already has. */
 export const LIVE_OVERLAP_MS = 15_000;
 
-export function filterLive(rows: LiveRow[], cfg: Pick<Config, 'teamIds' | 'excludedIds' | 'countFrom'>, audience: Audience): LiveRow[] {
+/** An account id. Anything else is a phone that has not signed in. */
+const ACCOUNT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+type ClassOf = (id: string) => 'real' | 'team' | 'excluded' | 'deleted' | null;
+
+export function filterLive(rows: LiveRow[], cfg: Pick<Config, 'teamIds' | 'excludedIds' | 'countFrom'>, audience: Audience, classOf: ClassOf): LiveRow[] {
   const cut = cfg.countFrom ? Date.parse(cfg.countFrom) : Number.NEGATIVE_INFINITY;
   return rows.filter((r) => {
     const id = r.user.toLowerCase();
     if (cfg.excludedIds.has(id)) return false;
     if (Number.isFinite(cut) && Date.parse(r.at) < cut) return false;
-    return audience === 'internal' ? cfg.teamIds.has(id) : !cfg.teamIds.has(id);
+    // A phone we know nothing about yet is not shown: it could be one of our own.
+    const cls = cfg.teamIds.has(id) ? 'team' : classOf(id) ?? (ACCOUNT.test(id) ? 'real' : null);
+    return audience === 'internal' ? cls === 'team' : cls === 'real';
   });
 }
 
-export async function getLive(cfg: Config, since: string | null, audience: Audience, names: Map<string, string | null>): Promise<LiveFeed> {
+export async function getLive(cfg: Config, since: string | null, audience: Audience, people: { names: () => Map<string, string | null>; classOf: ClassOf; refresh: () => Promise<unknown> }): Promise<LiveFeed> {
   if (!cfg.backendUrl || !cfg.backendAdminKey) throw new Error('backend not configured');
   const parsed = since ? Date.parse(since) : Number.NaN;
   // On first open, the last hour, so a quiet moment still shows who was here.
@@ -81,7 +87,11 @@ export async function getLive(cfg: Config, since: string | null, audience: Audie
   });
   if (!response.ok) throw new Error(`live ${response.status}`);
   const body = (await response.json()) as { data?: { now?: string; rows?: LiveRow[]; truncated?: boolean } };
-  const rows = filterLive(Array.isArray(body.data?.rows) ? body.data.rows : [], cfg, audience).map((r) => ({
+  const all = Array.isArray(body.data?.rows) ? body.data.rows : [];
+  // Someone we have not seen: read the numbers once, so they are sorted by the same rules.
+  if (all.some((r) => people.classOf(r.user) === null)) await people.refresh().catch(() => undefined);
+  const names = people.names();
+  const rows = filterLive(all, cfg, audience, people.classOf).map((r) => ({
     ...r,
     name: r.name ?? names.get(r.user.toLowerCase()) ?? null,
   }));

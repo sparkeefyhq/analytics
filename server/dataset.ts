@@ -277,6 +277,34 @@ export function knownNames(): Map<string, string | null> {
   return new Map((state.backend?.data.members ?? []).map((m) => [m.id.toLowerCase(), m.name]));
 }
 
+let accountClasses = new Map<string, AccountClass>();
+let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map<string, AccountClass> } | null = null;
+
+/**
+ * Real person, team or excluded, for an account id or for a phone that has not signed in, by the same rules as
+ * the numbers: the account behind the install decides, else whether the phone is one of our test phones.
+ * null = not read yet.
+ */
+export function classOf(id: string): AccountClass | null {
+  const key = id.toLowerCase();
+  const account = accountClasses.get(key);
+  if (account) return account;
+  const ledger = ledgerView();
+  if (!phoneClasses || phoneClasses.readAt !== ledger.readAt || phoneClasses.accounts !== accountClasses) {
+    const userOf = (f: { user: string | null; distinct: string }) => (f.user ?? ledger.links.get(f.distinct) ?? '').toLowerCase();
+    const rows = phoneRows(ledger, userOf);
+    const sent = ledger.funnel.filter((f) => f.event !== 'chat_turn');
+    const of = new Map<string, AccountClass>();
+    rows.forEach((r, i) => {
+      const distinct = sent[i].distinct.toLowerCase();
+      const cls = (r.id && accountClasses.get(r.id.toLowerCase())) || (r.tc === 'test' ? 'excluded' : r.tc === 'internal' || r.d.test_device === true ? 'team' : 'real');
+      if (cls !== 'real' || !of.has(distinct)) of.set(distinct, cls);
+    });
+    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of };
+  }
+  return phoneClasses.of.get(key) ?? null;
+}
+
 const ms = (ts: string) => Date.parse(ts.includes('T') || ts.includes('Z') ? ts : `${ts.replace(' ', 'T')}Z`);
 
 /**
@@ -467,6 +495,7 @@ export function assemble(
     classes.set(id, cfg.excludedIds.has(id) || flaggedTest.has(id) ? 'excluded' : cfg.teamIds.has(id) || flaggedInternal.has(id) ? 'team' : 'real');
   }
   syncAccountClasses(cfg, classes);
+  accountClasses = classes;
 
   const known = new Set(people.map((p) => p.id));
   const team = new Set(people.filter((p) => p.team).map((p) => p.id));

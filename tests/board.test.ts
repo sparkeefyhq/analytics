@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { computeBoard, computePerson } from '../server/board';
 import { applyCountFrom } from '../server/count-from';
-import { assemble, withLedger } from '../server/dataset';
+import { assemble, classOf, withLedger } from '../server/dataset';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
 import { findProblems, type Signals } from '../server/problems';
 
@@ -157,6 +157,11 @@ test('our own team and test phones are only under "Our team"', () => {
   assert.deepEqual(b.users.map((u) => u.name), ['Tee']);
   assert.equal(b.today.path[0].n, 2); // the signed-in one and the one before sign-in
   assert.equal(b.overlay.all.taps, 1);
+});
+
+test('the live feed sorts phones like the numbers do, before and after sign-in', () => {
+  load();
+  assert.deepEqual(['anon_it2', 'anon_it', 'anon_id', 'anon_ia', TEAM, ASHA, 'anon_never_seen'].map(classOf), ['team', 'team', 'real', 'real', 'team', 'real', null]);
 });
 
 test('day zero: a reset at this moment leaves every number at zero and nothing breaks', () => {

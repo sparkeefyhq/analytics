@@ -1340,6 +1340,27 @@ function merge(history, recent) {
 function knownNames() {
   return new Map((state2.backend?.data.members ?? []).map((m) => [m.id.toLowerCase(), m.name]));
 }
+var accountClasses = /* @__PURE__ */ new Map();
+var phoneClasses = null;
+function classOf(id) {
+  const key2 = id.toLowerCase();
+  const account = accountClasses.get(key2);
+  if (account) return account;
+  const ledger = ledgerView();
+  if (!phoneClasses || phoneClasses.readAt !== ledger.readAt || phoneClasses.accounts !== accountClasses) {
+    const userOf = (f) => (f.user ?? ledger.links.get(f.distinct) ?? "").toLowerCase();
+    const rows = phoneRows(ledger, userOf);
+    const sent = ledger.funnel.filter((f) => f.event !== "chat_turn");
+    const of = /* @__PURE__ */ new Map();
+    rows.forEach((r, i) => {
+      const distinct = sent[i].distinct.toLowerCase();
+      const cls = r.id && accountClasses.get(r.id.toLowerCase()) || (r.tc === "test" ? "excluded" : r.tc === "internal" || r.d.test_device === true ? "team" : "real");
+      if (cls !== "real" || !of.has(distinct)) of.set(distinct, cls);
+    });
+    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of };
+  }
+  return phoneClasses.of.get(key2) ?? null;
+}
 var ms = (ts) => Date.parse(ts.includes("T") || ts.includes("Z") ? ts : `${ts.replace(" ", "T")}Z`);
 function withLedger(raw, ledger) {
   const tc = (value) => value === "internal" ? "internal" : "";
@@ -1510,6 +1531,7 @@ function assemble(cfg, start, backend, raw, fresh) {
     classes.set(id, cfg.excludedIds.has(id) || flaggedTest.has(id) ? "excluded" : cfg.teamIds.has(id) || flaggedInternal.has(id) ? "team" : "real");
   }
   syncAccountClasses(cfg, classes);
+  accountClasses = classes;
   const known = new Set(people.map((p) => p.id));
   const team = new Set(people.filter((p) => p.team).map((p) => p.id));
   const keep = (rows) => rows.map((r) => ({ ...r, id: r.id.toLowerCase() })).filter((r) => known.has(r.id));
@@ -1658,16 +1680,18 @@ async function googleEmail(token, want, getKeys = googleKeys, now = Date.now()) 
 
 // server/live.ts
 var LIVE_OVERLAP_MS = 15e3;
-function filterLive(rows, cfg, audience) {
+var ACCOUNT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+function filterLive(rows, cfg, audience, classOf2) {
   const cut = cfg.countFrom ? Date.parse(cfg.countFrom) : Number.NEGATIVE_INFINITY;
   return rows.filter((r) => {
     const id = r.user.toLowerCase();
     if (cfg.excludedIds.has(id)) return false;
     if (Number.isFinite(cut) && Date.parse(r.at) < cut) return false;
-    return audience === "internal" ? cfg.teamIds.has(id) : !cfg.teamIds.has(id);
+    const cls = cfg.teamIds.has(id) ? "team" : classOf2(id) ?? (ACCOUNT.test(id) ? "real" : null);
+    return audience === "internal" ? cls === "team" : cls === "real";
   });
 }
-async function getLive(cfg, since, audience, names) {
+async function getLive(cfg, since, audience, people) {
   if (!cfg.backendUrl || !cfg.backendAdminKey) throw new Error("backend not configured");
   const parsed = since ? Date.parse(since) : Number.NaN;
   const first = 60 * 6e4;
@@ -1678,7 +1702,10 @@ async function getLive(cfg, since, audience, names) {
   });
   if (!response.ok) throw new Error(`live ${response.status}`);
   const body = await response.json();
-  const rows = filterLive(Array.isArray(body.data?.rows) ? body.data.rows : [], cfg, audience).map((r) => ({
+  const all = Array.isArray(body.data?.rows) ? body.data.rows : [];
+  if (all.some((r) => people.classOf(r.user) === null)) await people.refresh().catch(() => void 0);
+  const names = people.names();
+  const rows = filterLive(all, cfg, audience, people.classOf).map((r) => ({
     ...r,
     name: r.name ?? names.get(r.user.toLowerCase()) ?? null
   }));
@@ -1880,7 +1907,7 @@ async function handle(request) {
     if (!await getSession(request)) return json({ error: "Sign in required" }, 401);
     const audience = pick(url.searchParams.get("audience"), ["external", "internal"], "external");
     try {
-      return json(await getLive(config(), url.searchParams.get("since"), audience, knownNames()));
+      return json(await getLive(config(), url.searchParams.get("since"), audience, { names: knownNames, classOf, refresh: () => getDataset(config()) }));
     } catch (error) {
       console.error("live failed", error);
       return json({ error: "Live feed unavailable" }, 503);
