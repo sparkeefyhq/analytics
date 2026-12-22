@@ -1,7 +1,8 @@
-import { clearCookie, emailAllowed, getSession, normaliseEmail, passwordMatches, sessionCookie } from './auth';
+import { clearCookie, emailAllowed, getSession, newNonce, readNonce, sessionCookie } from './auth';
 import { computeBoard, computePerson } from './board';
 import { config } from './config';
 import { getDataset, knownNames } from './dataset';
+import { googleClientId, googleEmail } from './google';
 import { getLive } from './live';
 import { pendingSync } from './posthog-sync';
 import { checkTruth, lastTruth } from './truth';
@@ -26,25 +27,30 @@ export async function handle(request: Request): Promise<Response> {
 
   if (path === '/api/session' && method === 'GET') {
     const session = await getSession(request);
-    return json({
-      authenticated: Boolean(session),
-      email: session?.email ?? null,
-    });
+    if (session) return json({ authenticated: true, email: session.email });
+    const { nonce, setCookie } = await newNonce();
+    return json({ authenticated: false, email: null, clientId: googleClientId(), nonce }, 200, { 'Set-Cookie': setCookie });
   }
 
   // 16 Nov: the founder overlay chat reader (raw chat lines straight from prod) was removed
   // for security. /api/overlay-chats* now falls through to 404.
   if (path === '/api/login' && method === 'POST') {
-    let body: { email?: unknown; password?: unknown } = {};
+    let credential: unknown;
     try {
-      body = await request.json();
+      credential = ((await request.json()) as { credential?: unknown } | null)?.credential;
     } catch {
       /* empty body */
     }
-    const email = typeof body.email === 'string' ? normaliseEmail(body.email) : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    if (!email || !password || !emailAllowed(email) || !(await passwordMatches(password)))
-      return json({ error: 'That email and password did not match.' }, 401);
+    const nonce = await readNonce(request);
+    if (typeof credential !== 'string' || !nonce) return json({ error: 'That sign-in ran out. Please try again.' }, 401);
+    let email: string | null;
+    try {
+      email = await googleEmail(credential, { clientId: googleClientId(), nonce });
+    } catch {
+      return json({ error: 'Google could not be reached. Please try again.' }, 503);
+    }
+    if (!email) return json({ error: 'Google could not confirm that sign-in. Please try again.' }, 401);
+    if (!emailAllowed(email)) return json({ error: `${email} is not on the team list.` }, 403);
     return json({ authenticated: true, email }, 200, { 'Set-Cookie': await sessionCookie(email) });
   }
 

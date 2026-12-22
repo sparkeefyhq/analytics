@@ -264,9 +264,6 @@ dialog .close { float: inline-end; }
 .login .lhead { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
 .login .lhead .brand-logo { width: 44px; height: 44px; flex-basis: 44px; }
 .login h1 { font-size: 22px; line-height: 30px; }
-.login label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 16px 0 6px; text-transform: uppercase; letter-spacing: 0.55px; }
-.login input { width: 100%; height: 40px; border-radius: 8px; border: 1px solid var(--line); background: #fff; padding: 0 12px; font-size: 14px; outline: none; }
-.login input:focus { border-color: var(--purple-3); }
-.login .go { width: 100%; height: 40px; margin-top: 22px; border: 0; border-radius: 8px; background: var(--purple); color: #fff; font-weight: 600; font-size: 14px; }
-.login .go:disabled { opacity: 0.6; }
+.login .gbtn { min-height: 44px; display: grid; place-items: center; margin-bottom: 14px; }
+.login p { text-align: center; }
 .login .err { color: var(--red); font-size: 13px; margin-top: 12px; }

@@ -1,11 +1,11 @@
 /**
- * Sign-in: an allow-listed email plus the shared dashboard password, kept in a
- * signed, HttpOnly cookie for 7 days. Same settings as the previous Control
- * dashboard (SPARKEEFY_LOGIN_PASSWORD, SPARKEEFY_SESSION_SECRET), so existing
- * team members sign in exactly as before.
+ * Sign-in: a Google account whose email is on the list below. There is no password.
+ * Google says who the person is, we check Google's signature, and the answer is kept in a
+ * signed, HttpOnly cookie for 7 days. The cookie name is new, so old password sign-ins do not count.
  */
 
-export const SESSION_COOKIE = 'keefie_control_session';
+export const SESSION_COOKIE = 'keefie_control_google';
+export const NONCE_COOKIE = 'keefie_control_nonce';
 const SESSION_SECONDS = 60 * 60 * 24 * 7;
 
 const DEFAULT_ALLOWED = [
@@ -28,9 +28,9 @@ function allowed(): Set<string> {
   return new Set([...DEFAULT_ALLOWED, ...extra]);
 }
 
-function secret(name: 'SPARKEEFY_LOGIN_PASSWORD' | 'SPARKEEFY_SESSION_SECRET'): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Missing runtime setting ${name}`);
+function secret(): string {
+  const value = process.env.SPARKEEFY_SESSION_SECRET;
+  if (!value) throw new Error('Missing runtime setting SPARKEEFY_SESSION_SECRET');
   return value;
 }
 
@@ -45,7 +45,7 @@ const decode = (value: string) => {
 async function hmac(value: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(secret('SPARKEEFY_SESSION_SECRET')),
+    new TextEncoder().encode(secret()),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -53,11 +53,7 @@ async function hmac(value: string): Promise<string> {
   return b64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value))));
 }
 
-async function sha256(value: string): Promise<string> {
-  return b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))));
-}
-
-function sameString(a: string, b: string): boolean {
+export function sameString(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -68,8 +64,18 @@ export const normaliseEmail = (email: string) => email.trim().toLowerCase();
 
 export const emailAllowed = (email: string) => allowed().has(normaliseEmail(email));
 
-export async function passwordMatches(candidate: string): Promise<boolean> {
-  return sameString(await sha256(candidate), await sha256(secret('SPARKEEFY_LOGIN_PASSWORD')));
+const cookie = (request: Request, name: string) =>
+  request.headers.get('cookie')?.split(';').map((p) => p.trim()).find((p) => p.startsWith(`${name}=`))?.slice(name.length + 1) ?? null;
+
+/** A one-off code tied to this browser. Google puts it inside its answer, so an answer made for anyone or anything else is refused. */
+export async function newNonce(): Promise<{ nonce: string; setCookie: string }> {
+  const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  return { nonce, setCookie: `${NONCE_COOKIE}=${nonce}.${await hmac(`nonce:${nonce}`)}; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax` };
+}
+
+export async function readNonce(request: Request): Promise<string | null> {
+  const [nonce, sig] = (cookie(request, NONCE_COOKIE) ?? '').split('.');
+  return nonce && sig && sameString(sig, await hmac(`nonce:${nonce}`)) ? nonce : null;
 }
 
 export async function sessionCookie(email: string): Promise<string> {
@@ -80,13 +86,8 @@ export async function sessionCookie(email: string): Promise<string> {
 export const clearCookie = () => `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 
 export async function getSession(request: Request): Promise<SessionPayload | null> {
-  if (!process.env.SPARKEEFY_LOGIN_PASSWORD || !process.env.SPARKEEFY_SESSION_SECRET) return null;
-  const raw = request.headers
-    .get('cookie')
-    ?.split(';')
-    .map((p) => p.trim())
-    .find((p) => p.startsWith(`${SESSION_COOKIE}=`))
-    ?.slice(SESSION_COOKIE.length + 1);
+  if (!process.env.SPARKEEFY_SESSION_SECRET) return null;
+  const raw = cookie(request, SESSION_COOKIE);
   if (!raw) return null;
   const dot = raw.lastIndexOf('.');
   if (dot < 1) return null;

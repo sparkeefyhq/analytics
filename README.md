@@ -51,12 +51,18 @@ Days are India days. "30 days" is the last 30 days, not the calendar month.
 
 `STARTS_AT` in `server/config.ts` is the moment counting starts. To start again later, set `COUNT_FROM` in Vercel to a later time (`2027-01-05T10:00:00+05:30`). An earlier value is ignored. Nothing is deleted. Accounts made before the start still count when they use Keefie, but never as new.
 
+## Signing in
+
+With Google only; there is no password. The email must be on the list in `server/auth.ts` or in `CONTROL_ALLOWED_EMAILS`. Every web address the dashboard runs on must be under **Authorized JavaScript origins** of the Google web client.
+
 ## Settings (Vercel)
 
 | Name | Purpose |
 |---|---|
 | `V2_SPARKEEFY_BACKEND_URL`, `V2_SPARKEEFY_BACKEND_ADMIN_KEY` | Backend analytics (secret key) |
-| `SPARKEEFY_LOGIN_PASSWORD`, `SPARKEEFY_SESSION_SECRET` | Team sign-in (secret) |
+| `SPARKEEFY_SESSION_SECRET` | Signs the sign-in cookie (secret) |
+| `CONTROL_ALLOWED_EMAILS` | Optional: more Google emails that may sign in |
+| `GOOGLE_CLIENT_ID` | Optional: another Google web client |
 | `TEAM_USER_IDS`, `EXCLUDED_USER_IDS` | Team accounts; accounts never counted |
 | `COUNT_FROM` | Optional: a later start |
 | `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_PROJECT_API_KEY` | Older history, and marking real accounts in PostHog |
