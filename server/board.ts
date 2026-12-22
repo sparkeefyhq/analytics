@@ -7,7 +7,7 @@
 import { buildInstalls, type Install } from './installs';
 import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
-import { checkpointOf, CHECKPOINTS, failName, notPutName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE } from './screens';
+import { checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE } from './screens';
 import type { Audience, Dataset, Sources } from './types';
 import { buildVisits, type Visit } from './visits';
 
@@ -576,7 +576,8 @@ export function computePerson(data: Dataset, id: string, now = Date.now()): Pers
   const to = top(month.map((v) => v.relationship ?? ''));
   return {
     id, name: person.name, joinedAt: person.signupAt, returning: Boolean(person.returning), team: person.team,
-    phone: install?.maker ? [install.maker, install.model].filter(Boolean).join(' ') : device ? String(device.d.device_maker) : null,
+    // The phone they use now; after a change of phone, not the one they first installed on.
+    phone: device ? [makerName(String(device.d.device_maker)), typeof device.d.device_model === 'string' ? device.d.device_model.replaceAll('_', ' ') : ''].filter(Boolean).join(' ') : null,
     version: data.versions.find((v) => v.id === id)?.version ?? null,
     times: month.length, perDayUsed: avg(month.length, uniq(month, (v) => String(istDay(v.start)))), used: month.filter((v) => v.used).length,
     app: app ? appLabel(app) : null, mood: top(month.flatMap((v) => v.moods)), writesTo: to ? WRITES_TO[to] ?? to : null,

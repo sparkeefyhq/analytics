@@ -152,6 +152,12 @@ test('one person: their steps in order, never what they wrote', () => {
   assert.equal(computePerson(load(), id(9), NOW), null);
 });
 
+test('a returning person\'s phone is named properly, with its model', () => {
+  const data = load();
+  data.phone!.push({ id: OLD, install: 'io', ts: day2('08:31'), event: 'screen_viewed', team: false, version: '1.3.6', screen: 'Home', permission: null, granted: null, d: { device_maker: 'samsung', device_model: 'SM-A528B' } });
+  assert.equal(computePerson(data, OLD, NOW)!.phone, 'Samsung SM-A528B');
+});
+
 test('our own team and test phones are only under "Our team"', () => {
   const b = computeBoard(load(), { audience: 'internal', version: 'all' }, NOW);
   assert.deepEqual(b.users.map((u) => u.name), ['Tee']);

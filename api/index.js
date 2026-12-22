@@ -887,7 +887,8 @@ function computePerson(data, id, now = Date.now()) {
     joinedAt: person.signupAt,
     returning: Boolean(person.returning),
     team: person.team,
-    phone: install?.maker ? [install.maker, install.model].filter(Boolean).join(" ") : device ? String(device.d.device_maker) : null,
+    // The phone they use now; after a change of phone, not the one they first installed on.
+    phone: device ? [makerName(String(device.d.device_maker)), typeof device.d.device_model === "string" ? device.d.device_model.replaceAll("_", " ") : ""].filter(Boolean).join(" ") : null,
     version: data.versions.find((v) => v.id === id)?.version ?? null,
     times: month.length,
     perDayUsed: avg(month.length, uniq(month, (v) => String(istDay(v.start)))),
