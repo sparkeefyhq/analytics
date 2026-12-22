@@ -71,4 +71,10 @@ test('the whole sign-in: only listed people get in, and the old password no long
   assert.equal((await login({ credential: await token({ nonce }) }, '')).status, 401);
   assert.equal((await login({ credential: await token({ nonce: 'made-up' }) }, `${NONCE_COOKIE}=made-up.forged`)).status, 401);
   assert.equal((await login(null)).status, 401);
+
+  // The sign-in page open in a second tab keeps the first tab's code working; a used or forged code is replaced.
+  const again = async (cookie: string) => (await (await handle(new Request(`${url}session`, { headers: { cookie } }))).json()).nonce;
+  assert.equal(await again(nonceCookie), nonce);
+  assert.notEqual(await again(`${NONCE_COOKIE}=${nonce}.forged`), nonce);
+  assert.ok(ok.headers.getSetCookie().some((c) => c.startsWith(`${NONCE_COOKIE}=;`) && c.includes('Max-Age=0')));
 });

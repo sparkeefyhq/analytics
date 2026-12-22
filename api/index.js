@@ -47,8 +47,8 @@ function sameString(a, b) {
 var normaliseEmail = (email) => email.trim().toLowerCase();
 var emailAllowed = (email) => allowed().has(normaliseEmail(email));
 var cookie = (request, name) => request.headers.get("cookie")?.split(";").map((p) => p.trim()).find((p) => p.startsWith(`${name}=`))?.slice(name.length + 1) ?? null;
-async function newNonce() {
-  const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+async function newNonce(request) {
+  const nonce = await readNonce(request) ?? b64url(crypto.getRandomValues(new Uint8Array(24)));
   return { nonce, setCookie: `${NONCE_COOKIE}=${nonce}.${await hmac(`nonce:${nonce}`)}; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax` };
 }
 async function readNonce(request) {
@@ -59,6 +59,7 @@ async function sessionCookie(email) {
   const payload = encode(JSON.stringify({ email: normaliseEmail(email), expiresAt: Date.now() + SESSION_SECONDS * 1e3 }));
   return `${SESSION_COOKIE}=${payload}.${await hmac(payload)}; Path=/; Max-Age=${SESSION_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
 }
+var clearNonce = () => `${NONCE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 var clearCookie = () => `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 async function getSession(request) {
   if (!process.env.SPARKEEFY_SESSION_SECRET) return null;
@@ -1928,7 +1929,7 @@ async function handle(request) {
   if (path === "/api/session" && method === "GET") {
     const session = await getSession(request);
     if (session) return json({ authenticated: true, email: session.email });
-    const { nonce, setCookie } = await newNonce();
+    const { nonce, setCookie } = await newNonce(request);
     return json({ authenticated: false, email: null, clientId: googleClientId(), nonce }, 200, { "Set-Cookie": setCookie });
   }
   if (path === "/api/login" && method === "POST") {
@@ -1947,7 +1948,9 @@ async function handle(request) {
     }
     if (!email) return json({ error: "Google could not confirm that sign-in. Please try again." }, 401);
     if (!emailAllowed(email)) return json({ error: `${email} is not on the team list.` }, 403);
-    return json({ authenticated: true, email }, 200, { "Set-Cookie": await sessionCookie(email) });
+    const signedIn = json({ authenticated: true, email }, 200, { "Set-Cookie": await sessionCookie(email) });
+    signedIn.headers.append("Set-Cookie", clearNonce());
+    return signedIn;
   }
   if (path === "/api/logout" && method === "POST") return json({ authenticated: false }, 200, { "Set-Cookie": clearCookie() });
   if (path === "/api/dashboard" && method === "GET") {

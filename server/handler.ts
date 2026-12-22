@@ -1,4 +1,4 @@
-import { clearCookie, emailAllowed, getSession, newNonce, readNonce, sessionCookie } from './auth';
+import { clearCookie, clearNonce, emailAllowed, getSession, newNonce, readNonce, sessionCookie } from './auth';
 import { computeBoard, computePerson } from './board';
 import { config } from './config';
 import { classOf, getDataset, knownNames } from './dataset';
@@ -29,7 +29,7 @@ export async function handle(request: Request): Promise<Response> {
   if (path === '/api/session' && method === 'GET') {
     const session = await getSession(request);
     if (session) return json({ authenticated: true, email: session.email });
-    const { nonce, setCookie } = await newNonce();
+    const { nonce, setCookie } = await newNonce(request);
     return json({ authenticated: false, email: null, clientId: googleClientId(), nonce }, 200, { 'Set-Cookie': setCookie });
   }
 
@@ -52,7 +52,9 @@ export async function handle(request: Request): Promise<Response> {
     }
     if (!email) return json({ error: 'Google could not confirm that sign-in. Please try again.' }, 401);
     if (!emailAllowed(email)) return json({ error: `${email} is not on the team list.` }, 403);
-    return json({ authenticated: true, email }, 200, { 'Set-Cookie': await sessionCookie(email) });
+    const signedIn = json({ authenticated: true, email }, 200, { 'Set-Cookie': await sessionCookie(email) });
+    signedIn.headers.append('Set-Cookie', clearNonce());
+    return signedIn;
   }
 
   if (path === '/api/logout' && method === 'POST') return json({ authenticated: false }, 200, { 'Set-Cookie': clearCookie() });

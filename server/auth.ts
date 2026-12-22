@@ -67,9 +67,10 @@ export const emailAllowed = (email: string) => allowed().has(normaliseEmail(emai
 const cookie = (request: Request, name: string) =>
   request.headers.get('cookie')?.split(';').map((p) => p.trim()).find((p) => p.startsWith(`${name}=`))?.slice(name.length + 1) ?? null;
 
-/** A one-off code tied to this browser. Google puts it inside its answer, so an answer made for anyone or anything else is refused. */
-export async function newNonce(): Promise<{ nonce: string; setCookie: string }> {
-  const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+/** A one-off code tied to this browser. Google puts it inside its answer, so an answer made for anyone or anything else is refused.
+ * A browser keeps its code until it signs in, so the sign-in page can be open in two tabs. */
+export async function newNonce(request: Request): Promise<{ nonce: string; setCookie: string }> {
+  const nonce = (await readNonce(request)) ?? b64url(crypto.getRandomValues(new Uint8Array(24)));
   return { nonce, setCookie: `${NONCE_COOKIE}=${nonce}.${await hmac(`nonce:${nonce}`)}; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax` };
 }
 
@@ -82,6 +83,9 @@ export async function sessionCookie(email: string): Promise<string> {
   const payload = encode(JSON.stringify({ email: normaliseEmail(email), expiresAt: Date.now() + SESSION_SECONDS * 1000 }));
   return `${SESSION_COOKIE}=${payload}.${await hmac(payload)}; Path=/; Max-Age=${SESSION_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
 }
+
+/** The code is used up by a sign-in. */
+export const clearNonce = () => `${NONCE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 
 export const clearCookie = () => `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 
