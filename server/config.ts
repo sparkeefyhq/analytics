@@ -19,6 +19,12 @@ const TEAM_TEST_ACCOUNTS = [
   '0f83d040-def3-4f44-a07d-2ece7ed488a3', // john
   '7c5f8155-031f-49d5-b45a-4888850ddb00', // Roshan (test account)
   '8e97eb48-c732-4f04-87f3-44b79f48ddf4', // Skywalker
+  // 24 Dec: second accounts of two of us, made on our own test phones on launch night.
+  '56b918bb-d602-4b64-ae43-06c46b990512',
+  'a1421914-6d49-44fe-93f0-6bd376e0301b',
+  // 24 Dec: two more of us (one ran builds that were never on Play).
+  '65af9075-7efe-43f5-9116-dcf4ad6cbfd1',
+  'c3f52658-d409-4fbe-a742-12e508721e1c',
 ];
 
 /**

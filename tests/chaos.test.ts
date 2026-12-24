@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { computeBoard, computePerson } from '../server/board';
+import { applyCountFrom } from '../server/count-from';
+import { assemble, withLedger } from '../server/dataset';
+import { applyPage, ledgerView, resetLedger } from '../server/ledger';
+
+/**
+ * Real phones are messy: events arrive late, twice, out of order, in small pages, or never. Here people whose every
+ * tap is known in advance send exactly the rows app 1.3.7 and the backend send (copied from a live phone test on
+ * 24 Dec 2026), and the board must still say what really happened.
+ */
+const START = Date.parse('2026-12-27T00:00:00+05:30');
+const NOW = START + 40 * 3_600_000;
+const iso = (at: number) => new Date(at).toISOString();
+const uid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
+type Rec = Record<string, unknown>;
+const OC = ['id', 'user', 'at', 'recorded', 'action', 'app', 'tc', 'status', 'latency', 'panel', 'drafts', 'used', 'firstTry', 'taps', 'failReason'];
+const FC = ['id', 'distinct', 'user', 'event', 'at', 'recorded', 'tc', 'screen', 'permission', 'granted', 'appVersion', 'outcome', 'details'];
+interface Sent { kind: 'overlay' | 'funnel'; row: Rec }
+
+const dice = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+};
+const shuffle = <T>(xs: T[], r: () => number) => {
+  for (let i = xs.length - 1; i > 0; i -= 1) { const j = Math.floor(r() * (i + 1)); [xs[i], xs[j]] = [xs[j], xs[i]]; }
+  return xs;
+};
+
+type Truth = { taps: number; reply: number; failed: number; noAnswer: number; closed: number; used: number; inserted: number; copied: number; chats: number; installs: number };
+const zero = (): Truth => ({ taps: 0, reply: 0, failed: 0, noAnswer: 0, closed: 0, used: 0, inserted: 0, copied: 0, chats: 0, installs: 0 });
+const ENDS = ['used', 'unused', 'closedEarly', 'offline', 'offlineThenUsed', 'limit', 'needsTarget', 'server', 'rewritten', 'copiedInstead'] as const;
+
+/** People, team phones, Google's phones and taps from before the start, all mixed. Only the people after the start count. */
+function world(seed: number) {
+  const r = dice(seed);
+  const sent: Sent[] = [];
+  const total = zero();
+  const each = new Map<string, Truth>();
+  const members: { id: string; name: string; firstOpen: string }[] = [];
+  let n = 0;
+  const people = 6 + Math.floor(r() * 10);
+  for (let p = 1; p <= people; p += 1) {
+    const kind = p === 1 ? 'team' : p === 2 ? 'robot' : p === 3 ? 'old' : 'person';
+    const user = uid(p);
+    const counts = kind === 'person' || kind === 'old';
+    const me = zero();
+    each.set(user, me);
+    const add = (k: keyof Truth) => { me[k] += 1; if (counts) total[k] += 1; };
+    const from = START + r() * 20 * 3_600_000;
+    members.push({ id: user, name: `P${p}`, firstOpen: iso(kind === 'old' ? START - 9 * 86_400_000 : from + 60_000) });
+    const phones = r() < 0.2 ? 2 : 1;
+    for (let k = 0; k < phones; k += 1) {
+      const install = `install-${p}-${k}`;
+      const details = { install_id: install, device_maker: 'x', device_model: kind === 'robot' ? 'OnePlus8Pro' : `M${p}${k}`, os_version: '14' };
+      const tc = kind === 'team' ? 'internal' : 'external';
+      const phone = (at: number, event: string, d: Rec = {}, signed = true) =>
+        sent.push({ kind: 'funnel', row: { id: `f${++n}`, distinct: signed ? user : `anon-${install}`, user: signed ? user : null, event, at: iso(at), recorded: iso(at), tc, appVersion: '1.3.7', details: { ...details, ...d } } });
+      const server = (at: number, action: string, d: Rec = {}) =>
+        sent.push({ kind: 'overlay', row: { id: `o${++n}`, user, at: iso(at), recorded: iso(at), action, app: 'com.whatsapp', tc, ...d } });
+      const opens = kind === 'old' ? START - 9 * 86_400_000 : from;
+      phone(opens, 'first_open', {}, false);
+      // One person is one install: a second phone or a reinstall is not a new one.
+      if (kind === 'person' && k === 0) add('installs');
+      phone(opens + 60_000, 'login_completed');
+      // Google's phones walk through the whole app: the quietest one so far sent 48 rows.
+      if (kind === 'robot') for (let i = 0; i < 40; i += 1) phone(opens + 61_000 + i * 500, 'app_open');
+
+      let at = from + 120_000;
+      const tap = (counted: boolean) => {
+        const end = ENDS[Math.floor(r() * ENDS.length)];
+        const panel = `panel-${++n}`;
+        const base = { app: 'com.whatsapp', panel };
+        const note = (t: number, shown: number, used: boolean) => server(t, 'session', { panel, drafts: shown, used, firstTry: used ? end !== 'rewritten' : null, taps: 2 });
+        const got = (k: keyof Truth) => { if (counted) add(k); };
+        phone(at, 'overlay_opened', base);
+        got('taps');
+        if (end === 'used') { server(at + 2_000, 'draft', { panel, status: 'ok', latency: 1_500 }); server(at + 6_000, 'inserted', { panel }); note(at + 6_100, 1, true); got('reply'); got('used'); got('inserted'); }
+        if (end === 'unused') { server(at + 2_000, 'draft', { panel, status: 'ok', latency: 1_500 }); note(at + 12_000, 1, false); got('reply'); }
+        // The reply was ready only after the bubble was gone: nobody saw it.
+        if (end === 'closedEarly') { server(at + 900, 'closed', { panel }); note(at + 901, 0, false); server(at + 1_800, 'draft', { panel, status: 'ok', latency: 1_500 }); got('closed'); }
+        if (end === 'offline') { phone(at + 100, 'overlay_reply_failed', { ...base, reason: 'offline', wait_ms: 100 }); note(at + 9_000, 0, false); got('failed'); }
+        if (end === 'offlineThenUsed') { phone(at + 100, 'overlay_reply_failed', { ...base, reason: 'offline', wait_ms: 100 }); server(at + 30_000, 'draft', { panel, status: 'ok', latency: 1_500 }); server(at + 33_000, 'inserted', { panel }); note(at + 33_100, 1, true); got('reply'); got('used'); got('inserted'); }
+        if (end === 'limit') { server(at + 300, 'draft', { panel, status: 'limit_reached' }); phone(at + 400, 'limit_reached', { surface: 'overlay' }); /* the app does not say which tap */ note(at + 5_000, 0, false); got('failed'); }
+        if (end === 'needsTarget') { server(at + 700, 'draft', { panel, status: 'needs_target' }); note(at + 5_000, 0, false); got('noAnswer'); }
+        if (end === 'server') { server(at + 2_500, 'draft', { panel, status: 'failed' }); phone(at + 2_600, 'overlay_reply_failed', { ...base, reason: 'sleeping', wait_ms: 2_500 }); note(at + 7_000, 0, false); got('failed'); }
+        if (end === 'rewritten') { server(at + 2_000, 'draft', { panel, status: 'ok', latency: 1_500 }); server(at + 8_000, 'refine', { panel, status: 'ok', latency: 1_200 }); server(at + 11_000, 'inserted', { panel }); note(at + 11_100, 2, true); got('reply'); got('used'); got('inserted'); }
+        if (end === 'copiedInstead') { server(at + 2_000, 'draft', { panel, status: 'ok', latency: 1_500 }); phone(at + 5_000, 'overlay_insert_failed', { ...base, reason: 'no_field' }); server(at + 5_100, 'copied', { panel }); note(at + 5_200, 1, true); got('reply'); got('used'); got('copied'); }
+        at += 35_000 + r() * 40 * 60_000;
+      };
+      const taps = Math.floor(r() * 14);
+      for (let i = 0; i < taps; i += 1) tap(true);
+      const chats = Math.floor(r() * 6);
+      for (let i = 0; i < chats; i += 1) {
+        sent.push({ kind: 'funnel', row: { id: `f${++n}`, distinct: user, user, event: 'chat_turn', at: iso(at), recorded: iso(at), tc, outcome: 'answered', details: null } });
+        add('chats');
+        at += 20_000;
+      }
+      if (kind === 'old') { at = START - 3 * 86_400_000; tap(false); tap(false); } // before the start: never counted
+    }
+  }
+  return { sent, total, each, members, r };
+}
+
+/** Delivers rows in random pages, some of them again, and reads the board from them. */
+function deliver(w: ReturnType<typeof world>, rows: Sent[]) {
+  const queue = shuffle([...rows, ...rows.filter(() => w.r() < 0.25)], w.r);
+  resetLedger();
+  while (queue.length) {
+    const page = queue.splice(0, 1 + Math.floor(w.r() * 60));
+    const cells = (kind: Sent['kind'], cols: string[]) => page.filter((s) => s.kind === kind).map((s) => cols.map((c) => s.row[c] ?? null));
+    applyPage({ until: iso(NOW), more: queue.length > 0, columns: { overlay: OC, funnel: FC, links: ['distinct', 'user', 'recorded'] }, overlay: cells('overlay', OC), funnel: cells('funnel', FC), links: [] });
+  }
+  const v = ledgerView();
+  const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([uid(1)]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START) } as unknown as Parameters<typeof assemble>[0];
+  const sources = { posthogAt: null, backendAt: iso(NOW), error: null, ledgerFrom: v.funnelFrom, newestAt: iso(NOW) } as unknown as Parameters<typeof assemble>[4];
+  const data = applyCountFrom(assemble(cfg, '2026-09-11', { members: w.members, facts: [], overlay: [] } as unknown as Parameters<typeof assemble>[2], withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), sources), iso(START));
+  const b = computeBoard(data, { audience: 'external', version: 'all' }, NOW);
+  const o = b.overlay.all;
+  const seen: Truth = { taps: o.taps, reply: o.replies, failed: o.failed, noAnswer: o.noAnswer, closed: o.closed, used: o.used, inserted: o.inserted, copied: o.copied, chats: b.inapp.all.messages, installs: b.today.path.find((s) => s.key === 'installed')!.n };
+  return { data, board: b, seen };
+}
+
+const WORLDS = Number(process.env.CHAOS ?? 60);
+const FIRST = Number(process.env.CHAOS_FROM ?? 1);
+
+test(`late, doubled and shuffled events never change a number (${WORLDS} made-up launches)`, () => {
+  for (let seed = FIRST; seed < FIRST + WORLDS; seed += 1) {
+    const w = world(seed);
+    const { seen, data, board } = deliver(w, w.sent);
+    assert.deepEqual(seen, w.total, `launch ${seed}`);
+    for (const [user, mine] of w.each) {
+      const u = board.users.find((x) => x.id === user);
+      if (user === uid(1) || user === uid(2)) { assert.equal(u, undefined, `launch ${seed}: a phone that is not a person is listed`); continue; }
+      assert.deepEqual([u?.times ?? 0, u?.used ?? 0], [mine.taps, mine.used], `launch ${seed}, ${user}`);
+    }
+    assert.ok(computePerson(data, uid(4), NOW), `launch ${seed}`);
+  }
+});
+
+test(`lost events only ever make the numbers too low, by no more than what was lost (${WORLDS} made-up launches)`, () => {
+  for (let seed = FIRST; seed < FIRST + WORLDS; seed += 1) {
+    const w = world(seed);
+    const kept = w.sent.filter(() => w.r() > 0.05);
+    const lost = w.sent.length - kept.length;
+    const { seen } = deliver(w, kept);
+    const installs = new Map<unknown, boolean>();
+    for (const { kind, row } of kept) if (kind === 'funnel' && row.details) { const i = (row.details as Rec).install_id; installs.set(i, !!installs.get(i) || row.user !== null); }
+    const nameless = [...installs.values()].filter((signed) => !signed).length;
+    for (const k of ['taps', 'used', 'chats', 'installs'] as const) {
+      // A phone whose every signed-in event was lost cannot be joined to its account, so it can count beside it.
+      const most = w.total[k] + (k === 'installs' ? nameless : 0);
+      assert.ok(seen[k] <= most, `launch ${seed}: ${k} ${seen[k]} is more than the real ${most}`);
+      assert.ok(seen[k] >= w.total[k] - lost, `launch ${seed}: ${k} fell by more than was lost`);
+    }
+    assert.equal(seen.taps, seen.reply + seen.failed + seen.noAnswer + seen.closed, `launch ${seed}`);
+  }
+});

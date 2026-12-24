@@ -1,3 +1,4 @@
+import { buildVisits } from '../server/visits';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { computeBoard, computePerson } from '../server/board';
@@ -21,7 +22,8 @@ const FC = ['id', 'distinct', 'user', 'event', 'at', 'recorded', 'tc', 'screen',
 let n = 0;
 const row = (cols: string[], r: Record<string, unknown>) => cols.map((c) => ({ id: `r${++n}`, tc: 'external', recorded: r.at, ...r } as Record<string, unknown>)[c] ?? null);
 
-function load(from: string | null = START) {
+type Phone = (install: string, maker: string, extra?: Record<string, unknown>) => (at: string, event: string, r?: Record<string, unknown>, d?: Record<string, unknown>, user?: string | null) => unknown;
+function load(from: string | null = START, more: (phone: Phone) => void = () => {}, extraMembers: string[][] = []) {
   const funnel: unknown[][] = [];
   const overlay: unknown[][] = [];
   const phone = (install: string, maker: string, extra: Record<string, unknown> = {}) => (at: string, event: string, r: Record<string, unknown> = {}, d: Record<string, unknown> = {}, user: string | null = null) =>
@@ -63,6 +65,7 @@ function load(from: string | null = START) {
   funnel.push(row(FC, { distinct: 'anon_it2', event: 'first_open', at: day2('08:00'), tc: 'internal', details: { install_id: 'it2', test_device: true } }));
   t(day2('08:00'), 'first_open'); t(day2('08:01'), 'login_completed', {}, {}, TEAM); use(TEAM, day2('08:10'), 'draft', { panel: 't1' });
   phone('io', 'oppo')(day2('08:30'), 'app_open', {}, {}, OLD);
+  more(phone);
   // In-app chat.
   for (const [at, outcome] of [[day1('13:00'), 'answered'], [day2('11:00'), 'answered'], [day2('11:01'), 'failed']]) funnel.push(row(FC, { distinct: ASHA, user: ASHA, event: 'chat_turn', at, outcome }));
   a(day2('11:02'), 'chat_reply_copied', {}, { surface: 'chat' }, ASHA); b(day2('11:03'), 'limit_reached', {}, { surface: 'chat' }, BO); view(a, day2('11:04'), 'AIChat', 9_000, ASHA);
@@ -70,7 +73,7 @@ function load(from: string | null = START) {
   resetLedger();
   applyPage({ until: day2('12:00'), more: false, columns: { overlay: OC, funnel: FC, links: ['distinct', 'user', 'recorded'] }, overlay, funnel, links: [] });
   const v = ledgerView();
-  const members = [[ASHA, 'Asha', day1('10:03')], [BO, 'Bo', day1('12:03')], [CHI, 'Chi', day2('09:52')], [OLD, 'Old', '2026-11-10T00:00:00.000Z'], [TEAM, 'Tee', day2('08:01')]].map(([i, name, firstOpen]) => ({ id: i, name, firstOpen }));
+  const members = [[ASHA, 'Asha', day1('10:03')], [BO, 'Bo', day1('12:03')], [CHI, 'Chi', day2('09:52')], [OLD, 'Old', '2026-11-10T00:00:00.000Z'], [TEAM, 'Tee', day2('08:01')], ...extraMembers].map(([i, name, firstOpen]) => ({ id: i, name, firstOpen }));
   const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([TEAM]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: from };
   const overlayCalls = [{ user: ASHA, at: day1('11:00'), request: 'q1', ok: true, latency: 1400, cost: 0.002 }, { user: ASHA, at: day2('09:00'), request: 'q2', ok: true, latency: 1400, cost: 0.004 }];
   const data = assemble(cfg, '2026-09-11', { members, facts: [], overlay: overlayCalls }, withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), { posthogAt: null, backendAt: day2('12:00'), error: null, ledgerFrom: v.funnelFrom, newestAt: day2('11:55') });
@@ -173,6 +176,81 @@ test('our own team and test phones are only under "Our team"', () => {
   assert.deepEqual(b.users.map((u) => u.name), ['Tee']);
   assert.equal(b.today.path[0].n, 2); // the signed-in one and the one before sign-in
   assert.equal(b.overlay.all.taps, 1);
+});
+
+const ROBOT = '7a000000-0000-4000-8000-0000000000a1';
+const IPHONE = '7a000000-0000-4000-8000-0000000000a2';
+const visitors = (phone: Phone) => {
+  const play = { device_model: 'OnePlus8Pro', platform: 'android' };
+  // Google Play opens every upload on its own phones: one gives up, one signs in.
+  const r1 = phone('r1', 'OnePlus', play); r1(day2('09:00'), 'first_open'); r1(day2('09:01'), 'screen_viewed', { screen: 'IntroVideo' });
+  const r2 = phone('r2', 'OnePlus', play); r2(day2('09:00'), 'first_open'); r2(day2('09:03'), 'login_completed', {}, {}, ROBOT); r2(day2('09:04'), 'app_open', {}, {}, ROBOT);
+  // An iPhone build being tried out, before and after sign-in.
+  phone('i1', 'Apple', { platform: 'ios' })(day2('09:10'), 'first_open');
+  const i2 = phone('i2', 'Apple', { platform: 'ios' }); i2(day2('09:10'), 'first_open'); i2(day2('09:12'), 'app_open', {}, {}, IPHONE);
+};
+const visitorAccounts = [[ROBOT, 'Robot', day2('09:03')], [IPHONE, 'Apple', day2('09:12')]];
+
+test('Google Play\'s own test phones and iPhones change no number anywhere', () => {
+  for (const audience of ['external', 'internal'] as const) {
+    const pick = { audience, version: 'all' };
+    assert.deepEqual(computeBoard(load(START, visitors, visitorAccounts), pick, NOW), computeBoard(load(), pick, NOW));
+  }
+  const data = load(START, visitors, visitorAccounts);
+  assert.deepEqual([...data.notPeople!].sort(), [ROBOT, IPHONE].sort());
+  assert.deepEqual(['anon_r1', 'anon_i1', ROBOT, IPHONE].map(classOf), ['excluded', 'excluded', 'excluded', 'excluded']);
+});
+
+test('someone with an iPhone and an Android phone still counts, and so does a real OnePlus 8 Pro', () => {
+  const both = (phone: Phone) => { phone('i3', 'Apple', { platform: 'ios' })(day2('09:10'), 'app_open', {}, {}, ASHA); phone('op', 'OnePlus', { device_model: 'IN2023' })(day2('09:20'), 'first_open'); };
+  const b = computeBoard(load(START, both), { audience: 'external', version: 'all' }, NOW);
+  assert.equal(b.today.path[0].n, 6);
+  assert.ok(b.users.some((u) => u.name === 'Asha'));
+});
+
+test('a wiped phone of ours that never signed in is ours; the same model on another day is a person', () => {
+  const galaxy = { device_model: 'SM-A528B', os_version: '34' };
+  const more = (phone: Phone) => {
+    phone('t2', 'samsung', galaxy)(day2('08:20'), 'app_open', {}, {}, TEAM);
+    phone('w1', 'samsung', galaxy)(day2('09:00'), 'first_open'); // ours, wiped 40 minutes later
+    phone('w2', 'samsung', galaxy)(day1('09:00'), 'first_open'); // the day before: someone else
+    phone('w3', 'samsung', { ...galaxy, os_version: '33' })(day2('09:00'), 'first_open'); // another Android: someone else
+  };
+  const count = (audience: 'external' | 'internal') => computeBoard(load(START, more), { audience, version: 'all' }, NOW).today.path[0].n;
+  assert.deepEqual([count('external'), count('internal')], [5 + 2, 2 + 1]);
+  assert.deepEqual(['anon_w1', 'anon_w2', 'anon_w3'].map(classOf), ['team', 'real', 'real']);
+});
+
+test('a reply Keefie turned down is not "the server was waking up"', () => {
+  const at = day2('09:30');
+  const tap = (reason: string, status: string | null) => buildVisits({
+    sessions: [], overlay: status ? [{ id: BO, ts: at, action: 'draft', status, app: 'com.whatsapp', latency: null, cost: null, panel: 'p' }] : [],
+    phone: [{ id: BO, install: 'ib', ts: at, event: 'overlay_reply_failed', team: false, version: '1.3.7', screen: null, permission: null, granted: null, d: { panel: 'p', reason } }],
+  })[0].reason;
+  assert.deepEqual([tap('sleeping', 'failed'), tap('sleeping', null), tap('offline', 'failed'), tap('sleeping', 'limit_reached')], ['server', 'sleeping', 'offline', 'limit']);
+});
+
+test('coming back to Home inside the app is not opening the app again', () => {
+  const home = (at: string) => ({ id: OLD, install: 'io', ts: day2(at), event: 'app_open', team: false, version: '1.3.7', screen: null, permission: null, granted: null, d: {} });
+  const data = load();
+  data.phone = ['08:31', '08:33', '08:37', '08:55'].map(home);
+  const opened = computePerson(data, OLD, NOW)!.timeline.filter((i) => i.text === 'Opened the app');
+  assert.equal(opened.reduce((n, i) => n + (i.times ?? 1), 0), 2); // 08:31 and 08:55
+});
+
+test('a reached limit is part of the tap it stopped, not another tap', () => {
+  // As app 1.3.6 and 1.3.7 send it: no panel id on limit_reached.
+  const data = load();
+  const at = (s: number) => new Date(Date.parse(day2('08:40')) + s * 1000).toISOString();
+  const phone = (s: number, event: string, d: Record<string, unknown>) => ({ id: OLD, install: 'io', ts: at(s), event, team: false, version: '1.3.7', screen: null, permission: null, granted: null, d });
+  const before = buildVisits(data).length;
+  data.phone = [...(data.phone ?? []), phone(0, 'overlay_opened', { panel: 'L1', app: 'com.whatsapp' }), phone(2, 'limit_reached', { surface: 'overlay' })];
+  const now = buildVisits(data);
+  assert.equal(now.length, before + 1);
+  assert.deepEqual(now.filter((v) => v.id === OLD).map((v) => [v.result, v.reason, v.app]), [['failed', 'limit', 'com.whatsapp']]);
+  // Nothing else is known about the tap: it still counts once.
+  data.phone = [phone(0, 'limit_reached', { surface: 'overlay' })];
+  assert.equal(buildVisits({ ...data, overlay: [], sessions: [] }).length, 1);
 });
 
 test('the live feed sorts phones like the numbers do, before and after sign-in', () => {

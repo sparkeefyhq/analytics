@@ -161,7 +161,7 @@ export async function checkTruth(cfg: Config, data: Dataset, force = false, now 
   if (!state.raw) return (state.last = { status: 'down', checkedAt: null, from: null, error: state.error, diffs: [] });
   let result: { status: 'ok' | 'settling' | 'mismatch'; diffs: TruthDiff[] };
   try {
-    result = compareTruth(buildRoster(applyCountFrom(data, state.raw.from)), state.raw, cfg, state.firstSeen, now);
+    result = compareTruth(buildRoster(applyCountFrom(data, state.raw.from)), state.raw, { excludedIds: new Set([...cfg.excludedIds, ...(data.notPeople ?? [])]) }, state.firstSeen, now);
   } catch (e) {
     return (state.last = { status: 'down', checkedAt: null, from: state.raw.from, error: e instanceof Error ? e.message : String(e), diffs: [] });
   }

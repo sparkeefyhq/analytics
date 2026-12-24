@@ -71,16 +71,22 @@ export function buildVisits(data: Pick<Dataset, 'overlay' | 'sessions' | 'phone'
   const groups: Row[][] = [];
   const byPanel = new Map<string, Row[]>();
   const loose = new Map<string, Row[]>();
+  const panels = new Map<string, Row[][]>();
+  const limits: Row[] = [];
   for (const r of rows) {
     if (r.panel) {
       const key = `${r.id}|${r.panel}`;
-      const g = byPanel.get(key);
-      if (g) g.push(r);
-      else {
-        const fresh = [r];
-        byPanel.set(key, fresh);
-        groups.push(fresh);
+      const g = byPanel.get(key) ?? [];
+      if (g.length === 0) {
+        byPanel.set(key, g);
+        groups.push(g);
+        (panels.get(r.id) ?? panels.set(r.id, []).get(r.id)!).push(g);
       }
+      g.push(r);
+      continue;
+    }
+    if (r.kind === 'fail' && r.reason === 'limit') {
+      limits.push(r);
       continue;
     }
     const g = loose.get(r.id);
@@ -90,6 +96,20 @@ export function buildVisits(data: Pick<Dataset, 'overlay' | 'sessions' | 'phone'
       loose.set(r.id, fresh);
       groups.push(fresh);
     }
+  }
+  // The app reports a reached limit without its panel id. It belongs to the bubble open at that moment: not another tap.
+  const spans = new Map(groups.map((g) => [g, [g[0].at, g[g.length - 1].at] as const]));
+  for (const r of limits) {
+    const away = (g: Row[]) => Math.max(spans.get(g)![0] - r.at, r.at - spans.get(g)![1], 0);
+    // Two phones on one account can have a bubble open at once: the one the backend refused is meant.
+    const refused = (g: Row[]) => (g.some((x) => x.kind === 'use' && x.e.status === 'limit_reached') ? 0 : 1);
+    const near = (panels.get(r.id) ?? []).reduce<Row[] | null>((best, g) => (best && (away(best) - away(g) || refused(best) - refused(g)) <= 0 ? best : g), null);
+    if (!near || away(near) > GAP_MS) {
+      groups.push([r]);
+      continue;
+    }
+    near.push(r);
+    near.sort((a, b) => a.at - b.at);
   }
   return groups.map(toVisit).filter((v): v is Visit => v !== null).sort((a, b) => a.start - b.start);
 }
@@ -149,10 +169,12 @@ function toVisit(rows: Row[]): Visit | null {
     if (v.used && summary.firstTry !== null) v.first = summary.firstTry;
   }
   const phoneReason = fails.map((f) => f.reason).find((r) => r !== 'no_reply') ?? null;
+  // The app calls every server error "sleeping". When the backend wrote the failure down it was awake: the reply was turned down.
+  const reason = phoneReason === 'sleeping' && backendReason ? backendReason : phoneReason ?? backendReason;
   if (shown > 0 || v.used) v.result = 'reply';
-  else if (phoneReason || backendReason) {
+  else if (reason) {
     v.result = 'failed';
-    v.reason = phoneReason ?? backendReason;
+    v.reason = reason;
   } else if (noAnswer || fails.length) v.result = 'no_answer';
   return v;
 }
