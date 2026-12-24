@@ -326,6 +326,8 @@ const visitText = (v: Visit) =>
 
 export interface TimelineItem { at: string; text: string; tone: 'good' | 'bad' | 'plain'; times?: number }
 
+const AWAY_MS = 5 * 60_000;
+
 /** What one person did, oldest first. Only ever what happened, never what was written. */
 function timeline(w: World, id: string, install: Install | undefined, visits: Visit[], phone: World['phone'], turns: NonNullable<Dataset['chatTurns']>): TimelineItem[] {
   const items: { at: number; text: string; tone: TimelineItem['tone'] }[] = [];
@@ -344,8 +346,12 @@ function timeline(w: World, id: string, install: Install | undefined, visits: Vi
   const joinedAt = w.joinedAt.get(id);
   if (joinedAt) add(t(joinedAt), 'Made an account', 'good');
   let accessibility = false;
-  for (const e of phone) {
+  // The app says "open" every time Home comes back on screen. It was opened only if nothing came from it for a while.
+  let inAppAt = -Infinity;
+  for (const e of [...phone].sort((x, y) => t(x.ts) - t(y.ts))) {
     const at = t(e.ts);
+    const away = at - inAppAt > AWAY_MS;
+    if (!e.event.startsWith('overlay_')) inAppAt = at;
     if ((e.event === 'accessibility_permission_granted' || (e.event === 'onboarding_permission' && e.granted && e.permission === 'accessibility')) && !accessibility) {
       accessibility = true;
       add(at, 'Turned on accessibility', 'good');
@@ -356,7 +362,7 @@ function timeline(w: World, id: string, install: Install | undefined, visits: Vi
     else if (e.event === 'auth_failed') add(at, 'A login didn’t work', 'bad');
     else if (e.event === 'chat_reply_copied') add(at, 'Copied an answer in the app', 'good');
     else if (e.event === 'limit_reached' && e.d.surface !== 'overlay') add(at, 'Hit the limit in the app', 'bad');
-    else if (e.event === 'app_open') add(at, 'Opened the app');
+    else if (e.event === 'app_open' && away) add(at, 'Opened the app');
   }
   for (const v of visits) add(v.end, visitText(v) + (v.waitMs ? ` (answered in ${(v.waitMs / 1000).toFixed(1)}s)` : ''), v.used ? 'good' : v.result === 'failed' ? 'bad' : 'plain');
   for (const r of turns) add(t(r.at), r.outcome === 'failed' ? 'Sent Keefie a message, the answer failed' : 'Chatted with Keefie in the app', r.outcome === 'failed' ? 'bad' : 'plain');

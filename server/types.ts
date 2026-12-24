@@ -29,6 +29,8 @@ export interface Dataset {
   countFrom?: string;
   /** returning = an account created before COUNT_FROM that was active after it (active, never a signup). */
   people: { id: string; name: string | null; signupAt: string; team: boolean; returning?: boolean }[];
+  /** Accounts that are not a person on Android (Google's test phones, iPhone only): counted nowhere. */
+  notPeople?: string[];
   /** Hourly activity counts per user and surface. */
   activity: { id: string; hour: string; surface: 'overlay' | 'app'; n: number }[];
   /** One row per overlay_used event (draft, inserted, copied, sent, closed, ...). */

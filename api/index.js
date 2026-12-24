@@ -391,16 +391,22 @@ function buildVisits(data) {
   const groups = [];
   const byPanel = /* @__PURE__ */ new Map();
   const loose = /* @__PURE__ */ new Map();
+  const panels = /* @__PURE__ */ new Map();
+  const limits = [];
   for (const r of rows) {
     if (r.panel) {
       const key2 = `${r.id}|${r.panel}`;
-      const g2 = byPanel.get(key2);
-      if (g2) g2.push(r);
-      else {
-        const fresh = [r];
-        byPanel.set(key2, fresh);
-        groups.push(fresh);
+      const g2 = byPanel.get(key2) ?? [];
+      if (g2.length === 0) {
+        byPanel.set(key2, g2);
+        groups.push(g2);
+        (panels.get(r.id) ?? panels.set(r.id, []).get(r.id)).push(g2);
       }
+      g2.push(r);
+      continue;
+    }
+    if (r.kind === "fail" && r.reason === "limit") {
+      limits.push(r);
       continue;
     }
     const g = loose.get(r.id);
@@ -410,6 +416,18 @@ function buildVisits(data) {
       loose.set(r.id, fresh);
       groups.push(fresh);
     }
+  }
+  const spans = new Map(groups.map((g) => [g, [g[0].at, g[g.length - 1].at]]));
+  for (const r of limits) {
+    const away = (g) => Math.max(spans.get(g)[0] - r.at, r.at - spans.get(g)[1], 0);
+    const refused = (g) => g.some((x) => x.kind === "use" && x.e.status === "limit_reached") ? 0 : 1;
+    const near = (panels.get(r.id) ?? []).reduce((best, g) => best && (away(best) - away(g) || refused(best) - refused(g)) <= 0 ? best : g, null);
+    if (!near || away(near) > GAP_MS) {
+      groups.push([r]);
+      continue;
+    }
+    near.push(r);
+    near.sort((a, b) => a.at - b.at);
   }
   return groups.map(toVisit).filter((v) => v !== null).sort((a, b) => a.start - b.start);
 }
@@ -477,10 +495,11 @@ function toVisit(rows) {
     if (v.used && summary.firstTry !== null) v.first = summary.firstTry;
   }
   const phoneReason = fails.map((f) => f.reason).find((r) => r !== "no_reply") ?? null;
+  const reason = phoneReason === "sleeping" && backendReason ? backendReason : phoneReason ?? backendReason;
   if (shown > 0 || v.used) v.result = "reply";
-  else if (phoneReason || backendReason) {
+  else if (reason) {
     v.result = "failed";
-    v.reason = phoneReason ?? backendReason;
+    v.reason = reason;
   } else if (noAnswer || fails.length) v.result = "no_answer";
   return v;
 }
@@ -665,6 +684,7 @@ function retention(w, repeatUse) {
 }
 var appName = (v) => v.app ? ` in ${appLabel(v.app)}` : "";
 var visitText = (v) => v.used ? `Used a reply${appName(v)}` : v.result === "failed" ? `Reply failed${appName(v)}: ${failName(v.reason ?? "server").toLowerCase()}` : v.result === "reply" ? `Got a reply${appName(v)}, didn\u2019t use it` : `Tapped the bubble${appName(v)}, no reply`;
+var AWAY_MS = 5 * 6e4;
 function timeline(w, id, install, visits, phone, turns) {
   const items = [];
   const add = (at, text2, tone = "plain") => items.push({ at, text: text2, tone });
@@ -682,8 +702,11 @@ function timeline(w, id, install, visits, phone, turns) {
   const joinedAt = w.joinedAt.get(id);
   if (joinedAt) add(t4(joinedAt), "Made an account", "good");
   let accessibility = false;
-  for (const e of phone) {
+  let inAppAt = -Infinity;
+  for (const e of [...phone].sort((x, y) => t4(x.ts) - t4(y.ts))) {
     const at = t4(e.ts);
+    const away = at - inAppAt > AWAY_MS;
+    if (!e.event.startsWith("overlay_")) inAppAt = at;
     if ((e.event === "accessibility_permission_granted" || e.event === "onboarding_permission" && e.granted && e.permission === "accessibility") && !accessibility) {
       accessibility = true;
       add(at, "Turned on accessibility", "good");
@@ -694,7 +717,7 @@ function timeline(w, id, install, visits, phone, turns) {
     else if (e.event === "auth_failed") add(at, "A login didn\u2019t work", "bad");
     else if (e.event === "chat_reply_copied") add(at, "Copied an answer in the app", "good");
     else if (e.event === "limit_reached" && e.d.surface !== "overlay") add(at, "Hit the limit in the app", "bad");
-    else if (e.event === "app_open") add(at, "Opened the app");
+    else if (e.event === "app_open" && away) add(at, "Opened the app");
   }
   for (const v of visits) add(v.end, visitText(v) + (v.waitMs ? ` (answered in ${(v.waitMs / 1e3).toFixed(1)}s)` : ""), v.used ? "good" : v.result === "failed" ? "bad" : "plain");
   for (const r of turns) add(t4(r.at), r.outcome === "failed" ? "Sent Keefie a message, the answer failed" : "Chatted with Keefie in the app", r.outcome === "failed" ? "bad" : "plain");
@@ -934,8 +957,14 @@ var TEAM_TEST_ACCOUNTS = [
   // john
   "7c5f8155-031f-49d5-b45a-4888850ddb00",
   // Roshan (test account)
-  "8e97eb48-c732-4f04-87f3-44b79f48ddf4"
+  "8e97eb48-c732-4f04-87f3-44b79f48ddf4",
   // Skywalker
+  // 24 Dec: second accounts of two of us, made on our own test phones on launch night.
+  "56b918bb-d602-4b64-ae43-06c46b990512",
+  "a1421914-6d49-44fe-93f0-6bd376e0301b",
+  // 24 Dec: two more of us (one ran builds that were never on Play).
+  "65af9075-7efe-43f5-9116-dcf4ad6cbfd1",
+  "c3f52658-d409-4fbe-a742-12e508721e1c"
 ];
 var STARTS_AT = "2026-12-22T21:43:00+05:30";
 function startFrom(setting) {
@@ -1110,6 +1139,32 @@ function ledgerView() {
     funnelFrom: min(funnel.map((r) => r.at)),
     readAt: state.readAt
   };
+}
+
+// server/phones.ts
+var PLAY_TEST_MODELS = /* @__PURE__ */ new Set(["oneplus8pro"]);
+var isPlayTestPhone = (d) => typeof d?.device_model === "string" && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
+var isIphone = (d) => d?.platform === "ios";
+var NEAR_MS = 6 * 60 * 6e4;
+function ourWipedInstalls(rows, isTeam) {
+  const phoneOf = (r) => typeof r.d.device_model === "string" ? `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}` : null;
+  const ours = /* @__PURE__ */ new Map();
+  const unnamed = /* @__PURE__ */ new Map();
+  const named = new Set(rows.filter((r) => r.id).map((r) => r.install));
+  for (const r of rows) {
+    const phone = phoneOf(r);
+    if (!phone) continue;
+    const at = Date.parse(r.ts);
+    if (isTeam(r)) (ours.get(phone) ?? ours.set(phone, []).get(phone)).push(at);
+    else if (!named.has(r.install)) {
+      const u = unnamed.get(r.install);
+      if (u) {
+        u.from = Math.min(u.from, at);
+        u.to = Math.max(u.to, at);
+      } else unnamed.set(r.install, { phone, from: at, to: at });
+    }
+  }
+  return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
 }
 
 // server/posthog.ts
@@ -1381,6 +1436,7 @@ function merge(history, recent) {
 function knownNames() {
   return new Map((state2.backend?.data.members ?? []).map((m) => [m.id.toLowerCase(), m.name]));
 }
+var NOT_COUNTED = /* @__PURE__ */ new Set(["test", "robot", "iphone"]);
 var accountClasses = /* @__PURE__ */ new Map();
 var phoneClasses = null;
 function classOf(id) {
@@ -1393,9 +1449,10 @@ function classOf(id) {
     const rows = phoneRows(ledger, userOf);
     const sent = ledger.funnel.filter((f) => f.event !== "chat_turn");
     const of = /* @__PURE__ */ new Map();
+    const wiped = ourWipedInstalls(rows, (r) => r.id !== null && accountClasses.get(r.id.toLowerCase()) === "team");
     rows.forEach((r, i) => {
       const distinct = sent[i].distinct.toLowerCase();
-      const cls = r.id && accountClasses.get(r.id.toLowerCase()) || (r.tc === "test" ? "excluded" : r.tc === "internal" || r.d.test_device === true ? "team" : "real");
+      const cls = r.id && accountClasses.get(r.id.toLowerCase()) || (NOT_COUNTED.has(r.tc) ? "excluded" : r.tc === "internal" || r.d.test_device === true || wiped.has(r.install) ? "team" : "real");
       if (cls !== "real" || !of.has(distinct)) of.set(distinct, cls);
     });
     phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of };
@@ -1469,14 +1526,22 @@ function phoneRows(ledger, userOf) {
     const cur = owner.get(key2);
     if (user && (!cur || f.at < cur.at)) owner.set(key2, { user, at: f.at });
   }
-  return ledger.funnel.filter((f) => f.event !== "chat_turn").map((f) => {
+  const sent = ledger.funnel.filter((f) => f.event !== "chat_turn");
+  const robots = /* @__PURE__ */ new Set();
+  const iphones = /* @__PURE__ */ new Set();
+  for (const f of sent) {
+    if (isPlayTestPhone(f.details)) robots.add(installOf(f));
+    if (isIphone(f.details)) iphones.add(installOf(f));
+  }
+  return sent.map((f) => {
     const install = installOf(f);
+    const tc = robots.has(install) ? "robot" : iphones.has(install) ? "iphone" : f.tc === "internal" || f.tc === "test" ? f.tc : "";
     return {
       id: userOf(f) || owner.get(install)?.user || null,
       install,
       ts: f.at,
       event: f.event,
-      tc: f.tc === "internal" || f.tc === "test" ? f.tc : "",
+      tc,
       version: f.appVersion,
       screen: f.screen,
       permission: f.permission,
@@ -1579,6 +1644,15 @@ function newestRow(v) {
   for (const r of [...v.overlay, ...v.funnel]) if (newest === null || r.recorded > newest) newest = r.recorded;
   return newest;
 }
+function notPeople(phone) {
+  const kinds = /* @__PURE__ */ new Map();
+  for (const r of phone) {
+    if (!r.id || !r.version) continue;
+    const id = r.id.toLowerCase();
+    (kinds.get(id) ?? kinds.set(id, /* @__PURE__ */ new Set()).get(id)).add(r.tc);
+  }
+  return new Set([...kinds].filter(([, k]) => k.has("robot") || k.has("iphone") && k.size === 1).map(([id]) => id));
+}
 function assemble(cfg, start, backend, raw, fresh) {
   const { overlay: overlay2, activity, sessions } = raw;
   const steps = reduceSteps(raw.steps);
@@ -1589,16 +1663,19 @@ function assemble(cfg, start, backend, raw, fresh) {
     if (r.tc === "test") flaggedTest.add(r.id.toLowerCase());
     if (r.tc === "internal") flaggedInternal.add(r.id.toLowerCase());
   }
-  const people = members.map((m) => ({ id: m.id.toLowerCase(), name: m.name, signupAt: new Date(m.firstOpen).toISOString() })).filter((m) => !cfg.excludedIds.has(m.id) && !flaggedTest.has(m.id)).map((m) => ({ ...m, team: cfg.teamIds.has(m.id) || flaggedInternal.has(m.id) }));
+  const nobody = notPeople(raw.phone ?? []);
+  const excluded = (id) => cfg.excludedIds.has(id) || flaggedTest.has(id) || nobody.has(id);
+  const people = members.map((m) => ({ id: m.id.toLowerCase(), name: m.name, signupAt: new Date(m.firstOpen).toISOString() })).filter((m) => !excluded(m.id)).map((m) => ({ ...m, team: cfg.teamIds.has(m.id) || flaggedInternal.has(m.id) }));
   const classes = /* @__PURE__ */ new Map();
   for (const m of members) {
     const id = m.id.toLowerCase();
-    classes.set(id, cfg.excludedIds.has(id) || flaggedTest.has(id) ? "excluded" : cfg.teamIds.has(id) || flaggedInternal.has(id) ? "team" : "real");
+    classes.set(id, excluded(id) ? "excluded" : cfg.teamIds.has(id) || flaggedInternal.has(id) ? "team" : "real");
   }
   syncAccountClasses(cfg, classes);
   accountClasses = classes;
   const known = new Set(people.map((p) => p.id));
   const team = new Set(people.filter((p) => p.team).map((p) => p.id));
+  const wiped = ourWipedInstalls(raw.phone ?? [], (r) => r.id !== null && team.has(r.id.toLowerCase()));
   const keep = (rows) => rows.map((r) => ({ ...r, id: r.id.toLowerCase() })).filter((r) => known.has(r.id));
   const iso = (value) => new Date(value.includes("T") || value.includes("Z") ? value : `${value.replace(" ", "T")}Z`).toISOString();
   return {
@@ -1606,6 +1683,7 @@ function assemble(cfg, start, backend, raw, fresh) {
     sourceError: fresh.error,
     dataStart: start,
     people,
+    notPeople: [...nobody],
     activity: [
       ...keep(activity).map((r) => ({ id: r.id, hour: iso(r.hour), surface: "app", n: Number(r.n) })),
       // Backend activity keeps DAU/WAU/MAU right even without PostHog: chat messages (app) and overlay calls (overlay).
@@ -1629,7 +1707,7 @@ function assemble(cfg, start, backend, raw, fresh) {
       ...r.reason ? { reason: r.reason } : {}
     })),
     // Phones that never signed in stay (that is the point); accounts we don't count are dropped.
-    phone: (raw.phone ?? []).map((r) => ({ ...r, id: r.id?.toLowerCase() ?? null })).filter((r) => r.tc !== "test" && (r.id === null || known.has(r.id))).map(({ tc, ...r }) => ({ ...r, ts: iso(r.ts), team: r.id ? team.has(r.id) : tc === "internal" })),
+    phone: (raw.phone ?? []).map((r) => ({ ...r, id: r.id?.toLowerCase() ?? null })).filter((r) => !NOT_COUNTED.has(r.tc) && (r.id === null || known.has(r.id))).map(({ tc, ...r }) => ({ ...r, ts: iso(r.ts), team: r.id ? team.has(r.id) : tc === "internal" || wiped.has(r.install) })),
     newestAt: fresh.newestAt ?? null,
     sessions: keep(sessions).map((r) => ({
       id: r.id,
@@ -1893,7 +1971,7 @@ async function checkTruth(cfg, data, force = false, now = Date.now()) {
   if (!state3.raw) return state3.last = { status: "down", checkedAt: null, from: null, error: state3.error, diffs: [] };
   let result;
   try {
-    result = compareTruth(buildRoster(applyCountFrom(data, state3.raw.from)), state3.raw, cfg, state3.firstSeen, now);
+    result = compareTruth(buildRoster(applyCountFrom(data, state3.raw.from)), state3.raw, { excludedIds: /* @__PURE__ */ new Set([...cfg.excludedIds, ...data.notPeople ?? []]) }, state3.firstSeen, now);
   } catch (e) {
     return state3.last = { status: "down", checkedAt: null, from: state3.raw.from, error: e instanceof Error ? e.message : String(e), diffs: [] };
   }
