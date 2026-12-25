@@ -549,6 +549,8 @@ function onboarding(w, from) {
   const list2 = w.installs.filter((i) => i.at >= from && i.screens.length > 0);
   const rows = /* @__PURE__ */ new Map();
   const row = (s) => rows.get(s) ?? rows.set(s, { reached: 0, stopped: 0, ms: [] }).get(s);
+  const tapped = new Set(w.visits.map((v) => v.id));
+  const done = (i) => i.homeAt !== null || i.user !== null && tapped.has(i.user);
   let stillGoing = 0;
   let finished = 0;
   for (const i of list2) {
@@ -557,7 +559,7 @@ function onboarding(w, from) {
       row(s.screen).reached += 1;
       if (s.ms > 0) row(s.screen).ms.push(s.ms);
     }
-    if (i.homeAt !== null) {
+    if (done(i)) {
       finished += 1;
       row("Home").reached += 1;
     } else if (w.now - i.lastAt < STILL_GOING_MS) stillGoing += 1;
@@ -575,7 +577,7 @@ function onboarding(w, from) {
     if (i.at < from) continue;
     const s = sources.get(i.source ?? "Not known") ?? sources.set(i.source ?? "Not known", { installs: 0, finished: 0 }).get(i.source ?? "Not known");
     s.installs += 1;
-    if (i.homeAt !== null) s.finished += 1;
+    if (done(i)) s.finished += 1;
   }
   return {
     started: list2.length,

@@ -253,6 +253,22 @@ test('a reached limit is part of the tap it stopped, not another tap', () => {
   assert.equal(buildVisits({ ...data, overlay: [], sessions: [] }).length, 1);
 });
 
+test('Onboarding and Today agree on who finished setup, also when an old app never reported Home', () => {
+  const ZED = id(9);
+  const add = (phone: Phone) => {
+    const z = phone('iz', 'vivo');
+    z(day2('07:00'), 'first_open'); z(day2('07:01'), 'onboarding_step', { screen: 'IntroVideo' }); z(day2('07:02'), 'onboarding_step', { screen: 'StartJourney' });
+    z(day2('07:03'), 'login_completed', {}, {}, ZED); z(day2('07:30'), 'overlay_opened', {}, { app: 'com.whatsapp', panel: 'z1' }, ZED);
+  };
+  const b = computeBoard(load(START, add, [[ZED, 'Zed', day2('07:03')]]), { audience: 'external', version: 'all' }, NOW);
+  const o = b.onboarding.all;
+  assert.equal(o.finished, b.today.path.find((s) => s.key === 'setup')!.n);
+  assert.equal(o.finished, 3);
+  assert.equal(o.screens.find((s) => s.screen === 'StartJourney')!.stopped, 0);
+  assert.equal(o.started, o.finished + o.stillGoing + o.screens.reduce((n, s) => n + s.stopped, 0));
+  assert.equal(o.usualMs, 4.5 * 60_000); // the time to Home still comes only from phones that reported it
+});
+
 test('the live feed sorts phones like the numbers do, before and after sign-in', () => {
   load();
   assert.deepEqual(['anon_it2', 'anon_it', 'anon_id', 'anon_ia', TEAM, ASHA, 'anon_never_seen'].map(classOf), ['team', 'team', 'real', 'real', 'team', 'real', null]);

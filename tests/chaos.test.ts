@@ -138,6 +138,27 @@ test(`late, doubled and shuffled events never change a number (${WORLDS} made-up
       assert.deepEqual([u?.times ?? 0, u?.used ?? 0], [mine.taps, mine.used], `launch ${seed}, ${user}`);
     }
     assert.ok(computePerson(data, uid(4), NOW), `launch ${seed}`);
+
+    // Retention, worked out here from what was sent: who used Keefie on which India day.
+    const istDay = (at: unknown) => Math.floor((Date.parse(String(at)) + 5.5 * 3_600_000) / 86_400_000);
+    const days = new Map<string, Set<number>>();
+    for (const { kind, row } of w.sent) {
+      if (Date.parse(String(row.at)) < START || !(kind === 'overlay' || row.event === 'chat_turn' || row.event === 'overlay_opened')) continue;
+      const user = String(row.user);
+      (days.get(user) ?? days.set(user, new Set()).get(user)!).add(istDay(row.at));
+    }
+    const real = w.members.filter((m) => m.id !== uid(1) && m.id !== uid(2));
+    const today = istDay(iso(NOW));
+    const on = (day: number) => real.filter((m) => days.get(m.id)?.has(day)).length;
+    assert.equal(board.retention.active.today, on(today), `launch ${seed}: active today`);
+    assert.equal(board.retention.active.week, real.filter((m) => days.get(m.id)?.size).length, `launch ${seed}: active this week`);
+    const joined = new Map<number, string[]>();
+    for (const m of real) if (m.id !== uid(3)) (joined.get(istDay(m.firstOpen)) ?? joined.set(istDay(m.firstOpen), []).get(istDay(m.firstOpen))!).push(m.id);
+    assert.deepEqual(
+      board.retention.cohorts.map((c) => [c.people, c.back[0]]),
+      [...joined].sort((a, b) => a[0] - b[0]).map(([day, ids]) => [ids.length, day + 1 > today ? null : ids.filter((i) => days.get(i)?.has(day + 1)).length]),
+      `launch ${seed}: came back the next day`,
+    );
   }
 });
 

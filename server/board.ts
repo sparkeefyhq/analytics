@@ -188,6 +188,9 @@ function onboarding(w: World, from: number): OnboardingBoard {
   const list = w.installs.filter((i) => i.at >= from && i.screens.length > 0);
   const rows = new Map<string, { reached: number; stopped: number; ms: number[] }>();
   const row = (s: string) => rows.get(s) ?? rows.set(s, { reached: 0, stopped: 0, ms: [] }).get(s)!;
+  // Same rule as Today: someone who uses the bubble is through setup, even if an older app never said it reached Home.
+  const tapped = new Set(w.visits.map((v) => v.id));
+  const done = (i: Install) => i.homeAt !== null || (i.user !== null && tapped.has(i.user));
   let stillGoing = 0;
   let finished = 0;
   for (const i of list) {
@@ -196,7 +199,7 @@ function onboarding(w: World, from: number): OnboardingBoard {
       row(s.screen).reached += 1;
       if (s.ms > 0) row(s.screen).ms.push(s.ms);
     }
-    if (i.homeAt !== null) {
+    if (done(i)) {
       finished += 1;
       row('Home').reached += 1;
     } else if (w.now - i.lastAt < STILL_GOING_MS) stillGoing += 1;
@@ -214,7 +217,7 @@ function onboarding(w: World, from: number): OnboardingBoard {
     if (i.at < from) continue;
     const s = sources.get(i.source ?? 'Not known') ?? sources.set(i.source ?? 'Not known', { installs: 0, finished: 0 }).get(i.source ?? 'Not known')!;
     s.installs += 1;
-    if (i.homeAt !== null) s.finished += 1;
+    if (done(i)) s.finished += 1;
   }
   return {
     started: list.length, finished, stillGoing,
