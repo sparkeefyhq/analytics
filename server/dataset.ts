@@ -47,14 +47,18 @@ interface BackendFact {
   request?: string;
 }
 
-async function fetchBackend(cfg: Config): Promise<{ members: BackendMember[]; facts: BackendFact[]; overlay: BackendOverlayCall[] | null }> {
+async function fetchBackend(cfg: Config): Promise<{ members: BackendMember[]; facts: BackendFact[]; overlay: BackendOverlayCall[] | null; partial: string | null }> {
   if (!cfg.backendUrl || !cfg.backendAdminKey) throw new Error('Backend URL/admin key not set');
-  const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2`, {
+  // 25 Dec: only what we count (a week of margin). Reading all time fails for good once a table passes 50,000 rows.
+  // A backend that doesn't know `from` ignores it.
+  const cut = cfg.countFrom === null ? Number.NaN : Date.parse(cfg.countFrom);
+  const from = Number.isFinite(cut) ? `?from=${encodeURIComponent(new Date(cut - 7 * 86_400_000).toISOString())}` : '';
+  const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2${from}`, {
     headers: { 'x-admin-api-key': cfg.backendAdminKey },
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error(`Backend accounts ${response.status}`);
-  const body = (await response.json()) as { data?: { members?: BackendMember[]; facts?: BackendFact[]; overlay?: BackendOverlayCall[] } };
+  const body = (await response.json()) as { data?: { members?: BackendMember[]; facts?: BackendFact[]; overlay?: BackendOverlayCall[]; truncated?: string[] } };
   const members = body.data?.members;
   if (!Array.isArray(members)) throw new Error('Unexpected backend accounts response');
   return {
@@ -62,6 +66,8 @@ async function fetchBackend(cfg: Config): Promise<{ members: BackendMember[]; fa
     facts: Array.isArray(body.data?.facts) ? body.data.facts : [],
     // Older backends (before PR #357) don't send overlay calls; PostHog drafts are used instead.
     overlay: Array.isArray(body.data?.overlay) ? body.data.overlay : null,
+    // Never show cut totals as if they were whole: this goes where a failed backend read is shown.
+    partial: body.data?.truncated?.length ? `only the newest rows loaded: ${body.data.truncated.join(', ')}` : null,
   };
 }
 
@@ -454,7 +460,7 @@ async function refresh(cfg: Config): Promise<Dataset> {
     const [backendResult, ledgerResult] = await Promise.allSettled([fetchBackend(cfg), refreshLedger(cfg)]);
     if (backendResult.status === 'fulfilled') {
       state.backend = { at: now, data: backendResult.value };
-      state.backendError = null;
+      state.backendError = backendResult.value.partial;
       changed = true;
     } else {
       if (!state.backend) throw backendResult.reason;
@@ -525,7 +531,7 @@ function notPeople(phone: PhoneRow[]): Set<string> {
 export function assemble(
   cfg: Config,
   start: string,
-  backend: Awaited<ReturnType<typeof fetchBackend>>,
+  backend: Omit<Awaited<ReturnType<typeof fetchBackend>>, 'partial'>,
   raw: Raw,
   fresh: { posthogAt: string | null; backendAt: string; error: string | null; ledgerFrom: string | null; backendError?: string | null; ledgerError?: string | null; newestAt?: string | null },
 ): Dataset {
