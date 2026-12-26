@@ -736,6 +736,21 @@ function pathOf(p0, { hasTapped, gotReply, hasUsed, useDays }) {
 }
 var NEW_PEOPLE_MAX = 40;
 var phoneName = (maker, model) => maker && model?.toLowerCase().startsWith(`${maker.toLowerCase()} `) ? model : [maker, model].filter(Boolean).join(" ") || null;
+function eachOf(visits, before) {
+  const people = [...groupBy(visits, (v) => v.id).values()].map((mine) => ({ taps: mine.length, days: new Set(mine.map((v) => istDay(v.start))).size }));
+  const days = people.reduce((a, p) => a + p.days, 0);
+  const used = visits.filter((v) => v.used);
+  return {
+    people: people.length,
+    perDay: { now: avg(visits.length, days), before: before && avg(before.length, uniq(before, (v) => `${v.id}|${istDay(v.start)}`)) },
+    middle: quantile(people.map((p) => p.taps / p.days), 0.5),
+    usedPerDay: avg(used.length, days),
+    times: avg(visits.length, people.length),
+    days: avg(days, people.length),
+    top: people.reduce((a, p) => Math.max(a, p.taps), 0),
+    usedBy: uniq(used, (v) => v.id)
+  };
+}
 function overviews(w, sets, moments) {
   const day = dayStart(w.today);
   const started = w.data.countFrom ? t4(w.data.countFrom) : -Infinity;
@@ -754,16 +769,35 @@ function overviews(w, sets, moments) {
     if (!last) return { where: i.user ? "Signed in" : "Opened the app", tone: "plain" };
     return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at \u201C${screenName(last.screen)}\u201D`, tone: "plain" } : { where: `Stopped at \u201C${screenName(last.screen)}\u201D`, tone: "bad" };
   };
-  const one = (from, to, bFrom, bTo) => {
+  const chartOf = (from, to, step, visits, fresh) => {
+    const first = step === DAY2 && Number.isFinite(started) ? Math.max(from, dayStart(istDay(started))) : from;
+    const bars = Array.from({ length: Math.max(0, Math.ceil((to - first) / step)) }, (_, i) => ({
+      label: step === DAY2 ? dayLabel(istDay(first + i * step)) : `${i}:00`,
+      installs: 0,
+      taps: 0,
+      failed: 0
+    }));
+    const bar = (at) => bars[Math.floor((at - first) / step)];
+    for (const i of fresh) {
+      const b = bar(i.at);
+      if (b) b.installs += 1;
+    }
+    for (const v of visits) {
+      const b = bar(v.start);
+      if (b) {
+        b.taps += 1;
+        if (v.result === "failed") b.failed += 1;
+      }
+    }
+    return bars;
+  };
+  const one = (from, to, bFrom, bTo, step = DAY2) => {
     const known = bFrom >= started;
     const within = (at, a, b) => at >= a && at < b;
-    const count = (times2) => ({ now: times2.filter((at) => within(at, from, to)).length, before: known ? times2.filter((at) => within(at, bFrom, bTo)).length : null });
+    const count = (times) => ({ now: times.filter((at) => within(at, from, to)).length, before: known ? times.filter((at) => within(at, bFrom, bTo)).length : null });
     const who = (a, b) => uniq(moments.filter((m) => within(m.at, a, b)), (m) => m.id);
     const visits = w.visits.filter((v) => within(v.start, from, to));
     const fresh = w.installs.filter((i) => within(i.at, from, to));
-    const times = /* @__PURE__ */ new Map();
-    for (const v of visits) times.set(v.id, (times.get(v.id) ?? 0) + 1);
-    const per = [...times.values()];
     return {
       installs: count(w.installs.map((i) => i.at)),
       accounts: count(joins),
@@ -776,7 +810,8 @@ function overviews(w, sets, moments) {
       limited: visits.filter((v) => v.result === "failed" && v.reason === "limit").length,
       p50: quantile(waits(visits), 0.5),
       path: pathOf(fresh, sets),
-      each: { people: per.length, taps: avg(visits.length, per.length), middle: quantile(per, 0.5), used: avg(visits.filter((v) => v.used).length, per.length), top: Math.max(0, ...per) },
+      each: eachOf(visits, known ? w.visits.filter((v) => within(v.start, bFrom, bTo)) : null),
+      chart: chartOf(from, to, step, visits, fresh),
       newPeople: [...fresh].sort((a, b) => b.at - a.at).slice(0, NEW_PEOPLE_MAX).map((i) => ({
         key: i.key,
         id: i.user,
@@ -790,9 +825,10 @@ function overviews(w, sets, moments) {
   const end = w.now + 1;
   return {
     // "So far today" against yesterday up to the same time, so a morning never looks like a bad day.
-    day: one(day, end, day - DAY2, w.now - DAY2),
-    yesterday: one(day - DAY2, day, day - 2 * DAY2, day - DAY2),
-    week: one(day - 6 * DAY2, end, day - 13 * DAY2, w.now - 7 * DAY2)
+    day: one(day, end, day - DAY2, w.now - DAY2, HOUR),
+    yesterday: one(day - DAY2, day, day - 2 * DAY2, day - DAY2, HOUR),
+    week: one(day - 6 * DAY2, end, day - 13 * DAY2, w.now - 7 * DAY2),
+    month: one(day - 29 * DAY2, end, day - 59 * DAY2, w.now - 30 * DAY2)
   };
 }
 var appName = (v) => v.app ? ` in ${appLabel(v.app)}` : "";

@@ -7,7 +7,7 @@ import { assemble, classOf, withLedger } from '../server/dataset';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
 import { startedFresh } from '../server/phones';
 import { findProblems, type Signals } from '../server/problems';
-import { pickJoined, rate, readyOn, rowsOf } from '../src/returns';
+import { pickJoined, rate, rateBetween, readyOn, rowsOf } from '../src/returns';
 
 /**
  * Launch week with six phones, sent exactly as the backend sends it and read by the same code as the live
@@ -104,10 +104,16 @@ test('Today: everything about one period, with nothing to compare when counting 
   assert.deepEqual([o.day.setup, o.day.chats, o.day.failed, o.day.limited], [{ now: 0, before: 1 }, { now: 2, before: 0 }, { now: 1, before: 0 }, 0]);
   assert.deepEqual([o.yesterday.installs, o.yesterday.taps, o.week.installs, o.week.active], [{ now: 2, before: null }, { now: 1, before: null }, { now: 5, before: null }, { now: 4, before: null }]);
   assert.deepEqual(o.week.path, board().today.path);
-  // Today: Asha tapped once and used it, Bo tapped twice. Yesterday only Asha. The week: two each.
+  // Today: Asha tapped once and used it, Bo tapped twice. Yesterday only Asha. The week: Asha 2 taps on 2 days, Bo 2 on one.
   assert.deepEqual([o.day.each, o.yesterday.each, o.week.each], [
-    { people: 2, taps: 1.5, middle: 1.5, used: 0.5, top: 2 }, { people: 1, taps: 1, middle: 1, used: 1, top: 1 }, { people: 2, taps: 2, middle: 2, used: 1, top: 2 },
+    { people: 2, perDay: { now: 1.5, before: 1 }, middle: 1.5, usedPerDay: 0.5, times: 1.5, days: 1, top: 2, usedBy: 1 },
+    { people: 1, perDay: { now: 1, before: null }, middle: 1, usedPerDay: 1, times: 1, days: 1, top: 1, usedBy: 1 },
+    { people: 2, perDay: { now: 4 / 3, before: null }, middle: 1.5, usedPerDay: 2 / 3, times: 2, days: 1.5, top: 2, usedBy: 1 },
   ]);
+  assert.deepEqual(o.month, o.week); // counting is two days old
+  assert.deepEqual(o.week.chart, [{ label: '27 Dec', installs: 2, taps: 1, failed: 0 }, { label: '28 Dec', installs: 3, taps: 3, failed: 1 }]);
+  assert.deepEqual([o.day.chart.length, o.yesterday.chart.length], [13, 24]); // up to now (12:00), and the whole day
+  assert.deepEqual(o.day.chart.filter((x) => x.installs || x.taps), [{ label: '8:00', installs: 1, taps: 0, failed: 0 }, { label: '9:00', installs: 1, taps: 1, failed: 0 }, { label: '10:00', installs: 0, taps: 2, failed: 1 }, { label: '11:00', installs: 1, taps: 0, failed: 0 }]);
   assert.deepEqual(o.day.path.map((s) => s.n), [3, 1, 0, 0, 0, 0, 0]);
   assert.deepEqual(o.week.newPeople.map((p) => [p.name, p.phone, p.where, p.tone]), [
     [null, 'Vivo', 'In setup now, at “Turn on accessibility”', 'plain'], ['Chi', 'Samsung', 'Stopped at “Turn on notifications”', 'bad'], [null, 'Vivo', 'Stopped at “Turn on accessibility”', 'bad'],
@@ -124,6 +130,8 @@ test('Day 1, 7 and 30: only finished days count, and the filters add up', () => 
   assert.deepEqual(rate(joined, 110, 'app', 30), { n: 0, d: 0 });
   assert.deepEqual(rate(joined, 110, 'bubble', 1), { n: 0, d: 6 });
   assert.deepEqual([readyOn(joined, 7), readyOn(joined, 30), readyOn([], 1)], [108, 131, null]);
+  // The buttons on Today: whose day k was today, yesterday, or in the last 7 days without today.
+  assert.deepEqual([rateBetween(joined, 110, 110, 'app', 1), rateBetween(joined, 109, 109, 'app', 1), rateBetween(joined, 104, 109, 'app', 1), rateBetween(joined, 104, 109, 'app', 7)], [{ n: 1, d: 1 }, { n: 0, d: 0 }, { n: 1, d: 2 }, { n: 1, d: 4 }]);
   assert.deepEqual(['all', '30', '7'].map((s) => pickJoined(joined, 110, s as 'all').length), [3, 3, 2]);
   const weeks = rowsOf(joined, 110, 'app', 'week', [1, 7], String);
   assert.deepEqual(weeks.map((r) => [r.label, r.people, r.cells.map((c) => c.rate), r.cells.map((c) => c.soFar)]), [['109 – 110', 1, [{ n: 1, d: 1 }, null], [true, false]], ['102 – 108', 2, [{ n: 1, d: 2 }, null], [false, false]], ['95 – 101', 4, [{ n: 1, d: 4 }, { n: 1, d: 4 }], [false, false]]]);

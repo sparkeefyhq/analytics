@@ -49,9 +49,9 @@ export function Versus({ c, than, bad }: { c: Compared; than: string; bad?: bool
 }
 
 /** One big number that opens the page behind it. */
-export function Tile({ icon: Icon, n, label, note, onClick, warn }: { icon: LucideIcon; n: ReactNode; label: string; note?: ReactNode; onClick: () => void; warn?: boolean }) {
+export function Tile({ icon: Icon, n, label, note, onClick, warn, main }: { icon: LucideIcon; n: ReactNode; label: string; note?: ReactNode; onClick: () => void; warn?: boolean; main?: boolean }) {
   return (
-    <button type="button" className={`tile ${warn ? 'warn' : ''}`} onClick={onClick}>
+    <button type="button" className={`tile ${warn ? 'warn' : ''} ${main ? 'main-one' : ''}`} onClick={onClick}>
       <span className="tile-top"><span className="ico"><Icon aria-hidden="true" /></span>{label}</span>
       <b>{n}</b>
       {note}
@@ -80,6 +80,8 @@ export interface Col { label: string; n: number; bad?: number; tip: string; show
 export function Columns({ items, label }: { items: Col[]; label: string }) {
   const max = Math.max(1e-9, ...items.map((i) => i.n));
   const top = items.findIndex((i) => i.n === max);
+  // Narrow columns: a label on every few, so they stay readable on a phone.
+  const every = items.length > 14 ? Math.ceil(items.length / 8) : 1;
   return (
     <div className="cols" role="group" aria-label={label}>
       {items.map((c, i) => (
@@ -87,7 +89,7 @@ export function Columns({ items, label }: { items: Col[]; label: string }) {
           <span aria-hidden="true">{c.n > 0 && (items.length <= 7 || i === items.length - 1 || i === top) ? c.show ?? int(c.n) : ''}</span>
           <i className={c.allBad ? 'bad' : ''} style={{ height: `${((c.n - (c.bad ?? 0)) / max) * 76}%` }} />
           {c.bad ? <i className="bad" style={{ height: `${(c.bad / max) * 76}%` }} /> : null}
-          <span aria-hidden="true">{c.label.split(/[ :]/)[0]}</span>
+          <span aria-hidden="true">{i % every === 0 ? c.label.split(/[ :]/)[0] : '\u00a0'}</span>
         </div>
       ))}
     </div>
