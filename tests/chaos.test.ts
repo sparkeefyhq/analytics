@@ -4,6 +4,7 @@ import { computeBoard, computePerson } from '../server/board';
 import { applyCountFrom } from '../server/count-from';
 import { assemble, withLedger } from '../server/dataset';
 import { rate, rowsOf } from '../src/returns';
+import { stepsOf } from '../src/steps';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
 
 /**
@@ -139,6 +140,12 @@ test(`late, doubled and shuffled events never change a number (${WORLDS} made-up
       assert.deepEqual([u?.times ?? 0, u?.used ?? 0], [mine.taps, mine.used], `launch ${seed}, ${user}`);
     }
     assert.ok(computePerson(data, uid(4), NOW), `launch ${seed}`);
+    // Everyone who started setup has finished, stopped at one screen, or is still busy.
+    for (const o of [board.onboarding.all, board.onboarding.day]) {
+      const steps = stepsOf(o);
+      steps.reduce((before, x) => { assert.ok(x.left <= before, `launch ${seed}: still in setup went up at ${x.screen}`); return x.left; }, o.started);
+      assert.equal(o.started - (steps[steps.length - 1]?.lost ?? 0), o.finished + o.stillGoing, `launch ${seed}: setup adds up`);
+    }
     // How much each person uses it, from what was made up. A made-up launch is shorter than a week.
     const people = [...w.each].filter(([user, mine]) => user !== uid(1) && user !== uid(2) && mine.taps > 0).map(([, mine]) => mine);
     const taps = people.map((p) => p.taps).sort((a, b) => a - b);
