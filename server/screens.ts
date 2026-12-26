@@ -48,7 +48,7 @@ const NOT_PUT: Record<string, string> = { no_message_box: 'no message box found'
 export const notPutName = (r: string) => NOT_PUT[r] ?? words(r).toLowerCase();
 export const failName = (r: string) => FAIL[r] ?? capital(words(r).toLowerCase());
 
-const MAKERS: Record<string, string> = { xiaomi: 'Xiaomi', redmi: 'Xiaomi', poco: 'Xiaomi', oppo: 'Oppo', vivo: 'Vivo', iqoo: 'Vivo', oneplus: 'OnePlus', realme: 'Realme', samsung: 'Samsung', hmd: 'HMD', hmd_global: 'HMD', google: 'Google' };
+const MAKERS: Record<string, string> = { xiaomi: 'Xiaomi', redmi: 'Xiaomi', poco: 'Xiaomi', oppo: 'Oppo', vivo: 'Vivo', iqoo: 'Vivo', oneplus: 'OnePlus', realme: 'Realme', samsung: 'Samsung', hmd: 'HMD', hmd_global: 'HMD', google: 'Google', infinix: 'Infinix' };
 export const makerName = (m: string) => MAKERS[m.toLowerCase()] ?? capital(words(m));
 
 export function sourceName(d: Record<string, unknown>): string {

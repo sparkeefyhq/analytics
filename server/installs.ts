@@ -5,10 +5,14 @@
  * first open, and someone who already had an account is reinstalling: neither is a new install.
  * An account whose phone we could not see (blocked or older app) still counts, from the day it was made.
  */
+import { startedFresh } from './phones';
 import { isSetupScreen, makerName, sourceName } from './screens';
 import type { Dataset, PhoneEvent } from './types';
 
 const t = (iso: string) => Date.parse(iso);
+/** Oldest first. Our own rows all have the same shape of time (2026-12-27T04:00:00.000Z), which sorts as text, much faster. */
+const byTime = (a: PhoneEvent, b: PhoneEvent) =>
+  a.ts.length === 24 && b.ts.length === 24 && a.ts.endsWith('Z') && b.ts.endsWith('Z') ? (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0) : t(a.ts) - t(b.ts);
 /** An account made this long before the phone's first open belongs to someone reinstalling. */
 const REINSTALL_MS = 60 * 60_000;
 
@@ -40,13 +44,15 @@ export function buildInstalls(data: Dataset): Install[] {
   const groups = new Map<string, PhoneEvent[]>();
   for (const e of data.phone ?? []) (groups.get(e.install) ?? groups.set(e.install, []).get(e.install)!).push(e);
 
+  const again = startedFresh(data.phone ?? []);
   const out: Install[] = [];
   const seen = new Set<string>();
   for (const [key, events] of groups) {
-    events.sort((a, b) => t(a.ts) - t(b.ts));
+    events.sort(byTime);
     const open = events.find((e) => e.event === 'first_open');
     if (!open) continue;
     const user = events.find((e) => e.id)?.id ?? null;
+    if (!user && again.has(key)) continue;
     const person = user ? people.get(user) : undefined;
     if (user && (!person || person.returning || t(person.signupAt) < t(open.ts) - REINSTALL_MS || seen.has(user))) continue;
     if (user) seen.add(user);
@@ -56,7 +62,7 @@ export function buildInstalls(data: Dataset): Install[] {
   for (const e of data.phone ?? []) if (e.id) (byUser.get(e.id) ?? byUser.set(e.id, []).get(e.id)!).push(e);
   for (const p of data.people) {
     if (p.returning || seen.has(p.id)) continue;
-    const events = (byUser.get(p.id) ?? []).sort((a, b) => t(a.ts) - t(b.ts));
+    const events = (byUser.get(p.id) ?? []).sort(byTime);
     out.push(describe(p.id, p.id, p, Math.min(t(p.signupAt), ...events.map((e) => t(e.ts))), events));
   }
   // Older apps send some setup screens to PostHog only; the account's own steps fill in "finished setup".

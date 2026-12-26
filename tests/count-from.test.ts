@@ -80,8 +80,8 @@ test('quiet old accounts disappear; returning ones count as active but never as 
   assert.equal(s.users.length, 2);
   assert.equal(s.retention.active.today, 2); // the returning user and the new one
   assert.equal(s.retention.active.month, 2);
-  assert.deepEqual(s.retention.cohorts.map((c) => c.people), [1]); // only the account created after the reset
-  assert.equal(s.today.changes.accounts.now, 1);
+  assert.deepEqual(s.retention.joined.map((c) => c.people), [1]); // only the account created after the reset
+  assert.equal(s.today.overview.day.accounts.now, 1);
   assert.equal(s.today.path[0].n, 1);
   assert.equal(s.countFrom, '2026-11-05T18:30:00.000Z');
 });

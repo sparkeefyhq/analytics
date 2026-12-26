@@ -78,6 +78,53 @@ async function getSession(request) {
   }
 }
 
+// server/phones.ts
+var PLAY_TEST_MODELS = /* @__PURE__ */ new Set(["oneplus8pro"]);
+var isPlayTestPhone = (d) => typeof d?.device_model === "string" && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
+var isIphone = (d) => d?.platform === "ios";
+var NEAR_MS = 6 * 60 * 6e4;
+function ourWipedInstalls(rows, isTeam) {
+  const phoneOf = (r) => typeof r.d.device_model === "string" ? `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}` : null;
+  const ours = /* @__PURE__ */ new Map();
+  const unnamed = /* @__PURE__ */ new Map();
+  const named = new Set(rows.filter((r) => r.id).map((r) => r.install));
+  for (const r of rows) {
+    const phone = phoneOf(r);
+    if (!phone) continue;
+    const at = Date.parse(r.ts);
+    if (isTeam(r)) (ours.get(phone) ?? ours.set(phone, []).get(phone)).push(at);
+    else if (!named.has(r.install)) {
+      const u = unnamed.get(r.install);
+      if (u) {
+        u.from = Math.min(u.from, at);
+        u.to = Math.max(u.to, at);
+      } else unnamed.set(r.install, { phone, from: at, to: at });
+    }
+  }
+  return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
+}
+var START_OVER_MS = 30 * 6e4;
+function startedFresh(rows) {
+  const phones = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = phones.get(r.install) ?? phones.set(r.install, { phone: null, id: null, from: at, found: null, login: false, made: null }).get(r.install);
+    if (typeof r.d.device_model === "string") p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}`;
+    p.id ??= r.id;
+    p.from = Math.min(p.from, at);
+    if (r.screen === "FoundAccount") p.found = Math.min(p.found ?? at, at);
+    if (r.screen === "StartJourney") p.login = true;
+    if (r.event === "signup_completed") p.made = Math.max(p.made ?? at, at);
+  }
+  const old = /* @__PURE__ */ new Set();
+  for (const n of phones.values()) {
+    if (!n.id || !n.phone || n.found === null || n.made === null || n.made < n.found || n.made - n.found > START_OVER_MS) continue;
+    const before = [...phones].filter(([, o]) => !o.id && o.login && o.phone === n.phone && o.from < n.from).sort((a, b) => b[1].from - a[1].from)[0];
+    if (before) old.add(before[0]);
+  }
+  return old;
+}
+
 // server/screens.ts
 var SETUP = [
   ["IntroVideo", 1, "Intro video"],
@@ -164,7 +211,7 @@ var FAIL = {
 var NOT_PUT = { no_message_box: "no message box found", not_chat_app: "they had left the chat", set_text_refused: "the app refused the text", unknown: "reason not known" };
 var notPutName = (r) => NOT_PUT[r] ?? words(r).toLowerCase();
 var failName = (r) => FAIL[r] ?? capital(words(r).toLowerCase());
-var MAKERS = { xiaomi: "Xiaomi", redmi: "Xiaomi", poco: "Xiaomi", oppo: "Oppo", vivo: "Vivo", iqoo: "Vivo", oneplus: "OnePlus", realme: "Realme", samsung: "Samsung", hmd: "HMD", hmd_global: "HMD", google: "Google" };
+var MAKERS = { xiaomi: "Xiaomi", redmi: "Xiaomi", poco: "Xiaomi", oppo: "Oppo", vivo: "Vivo", iqoo: "Vivo", oneplus: "OnePlus", realme: "Realme", samsung: "Samsung", hmd: "HMD", hmd_global: "HMD", google: "Google", infinix: "Infinix" };
 var makerName = (m) => MAKERS[m.toLowerCase()] ?? capital(words(m));
 function sourceName(d) {
   const s = (k) => typeof d[k] === "string" ? d[k] : "";
@@ -177,6 +224,7 @@ function sourceName(d) {
 
 // server/installs.ts
 var t = (iso) => Date.parse(iso);
+var byTime = (a, b) => a.ts.length === 24 && b.ts.length === 24 && a.ts.endsWith("Z") && b.ts.endsWith("Z") ? a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0 : t(a.ts) - t(b.ts);
 var REINSTALL_MS = 60 * 6e4;
 var isGrant = (e) => e.event === "accessibility_permission_granted" || e.event === "onboarding_permission" && e.granted === true && (e.permission ?? "").startsWith("accessibility");
 var isHome = (e) => e.event === "home_first_viewed" || e.event === "onboarding_completed" || (e.event === "screen_viewed" || e.event === "onboarding_step") && e.screen === "Home";
@@ -184,13 +232,15 @@ function buildInstalls(data) {
   const people = new Map(data.people.map((p) => [p.id, p]));
   const groups = /* @__PURE__ */ new Map();
   for (const e of data.phone ?? []) (groups.get(e.install) ?? groups.set(e.install, []).get(e.install)).push(e);
+  const again = startedFresh(data.phone ?? []);
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const [key2, events] of groups) {
-    events.sort((a, b) => t(a.ts) - t(b.ts));
+    events.sort(byTime);
     const open = events.find((e) => e.event === "first_open");
     if (!open) continue;
     const user = events.find((e) => e.id)?.id ?? null;
+    if (!user && again.has(key2)) continue;
     const person = user ? people.get(user) : void 0;
     if (user && (!person || person.returning || t(person.signupAt) < t(open.ts) - REINSTALL_MS || seen.has(user))) continue;
     if (user) seen.add(user);
@@ -200,7 +250,7 @@ function buildInstalls(data) {
   for (const e of data.phone ?? []) if (e.id) (byUser.get(e.id) ?? byUser.set(e.id, []).get(e.id)).push(e);
   for (const p of data.people) {
     if (p.returning || seen.has(p.id)) continue;
-    const events = (byUser.get(p.id) ?? []).sort((a, b) => t(a.ts) - t(b.ts));
+    const events = (byUser.get(p.id) ?? []).sort(byTime);
     out.push(describe(p.id, p.id, p, Math.min(t(p.signupAt), ...events.map((e) => t(e.ts))), events));
   }
   const home = new Map((data.steps ?? []).filter((s) => s.account && s.screen === "Home").map((s) => [s.id, t(s.ts)]));
@@ -516,8 +566,10 @@ var uniq = (rows, id) => new Set(rows.map(id)).size;
 var avg = (n, d) => d > 0 ? n / d : null;
 var dayLabel = (day) => new Date(dayStart(day) + IST2).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 var PRESENCE = /* @__PURE__ */ new Set(["app_open", "wingman_opened", "response_completed", "screen_viewed", "onboarding_step", "chat_reply_copied", "overlay_opened", "recommendation_card_clicked", "calendar_event_created", "reminder_created"]);
+var USERS_MAX = 5e3;
 var LOGIN_OK = /* @__PURE__ */ new Set(["login_completed", "signup_completed"]);
-var COHORT_DAYS = 7;
+var RETURN_DAYS = 30;
+var JOINED_DAYS = 90;
 function world(data, audience, version, now) {
   const versionOf = new Map(data.versions.map((v) => [v.id, v.version]));
   const team = audience === "internal";
@@ -663,25 +715,84 @@ function retention(w, repeatUse) {
     const day = istDay(t4(p.signupAt));
     (joined.get(day) ?? joined.set(day, []).get(day)).push(p.id);
   }
-  const cameBack = (ids, day) => ids.filter((id) => w.active.get(id)?.has(day)).length;
-  let n = 0;
-  let d = 0;
-  for (const [day, ids] of joined) {
-    if (day + 1 >= w.today) continue;
-    d += ids.length;
-    n += cameBack(ids, day + 1);
-  }
+  const cameBack = (ids, day, level2 = 1) => ids.filter((id) => (w.active.get(id)?.get(day) ?? 0) >= level2).length;
+  const after = (ids, day, level2) => Array.from({ length: RETURN_DAYS }, (_, k) => day + k + 1 > w.today ? null : cameBack(ids, day + k + 1, level2));
   return {
-    nextDay: { n, d },
     again: repeatUse,
     active: { today: activeBetween(w, w.today, w.today), week: activeBetween(w, w.today - 6, w.today), month: activeBetween(w, w.today - 29, w.today) },
-    cohorts: [...joined.entries()].filter(([day]) => day > w.today - 14).sort((a, b) => a[0] - b[0]).map(([day, ids]) => ({
-      label: dayLabel(day),
-      people: ids.length,
-      back: Array.from({ length: COHORT_DAYS }, (_, k) => day + k + 1 > w.today ? null : cameBack(ids, day + k + 1)),
-      soFar: w.today - day - 1 >= 0 && w.today - day - 1 < COHORT_DAYS ? w.today - day - 1 : null
-    })),
-    days: eachDay(firstDay(w, 14), w.today, (day) => ({ label: dayLabel(day), n: activeBetween(w, day, day) }))
+    days: eachDay(firstDay(w, 14), w.today, (day) => ({ label: dayLabel(day), n: activeBetween(w, day, day) })),
+    today: w.today,
+    joined: [...joined.entries()].filter(([day]) => day > w.today - JOINED_DAYS).sort((a, b) => a[0] - b[0]).map(([day, ids]) => ({ label: dayLabel(day), day, people: ids.length, app: after(ids, day, 1), bubble: after(ids, day, 2) }))
+  };
+}
+function pathOf(p0, { hasTapped, gotReply, hasUsed, useDays }) {
+  const p1 = p0.filter((i) => i.user !== null);
+  const p2 = p1.filter((i) => i.homeAt !== null || hasTapped.has(i.user));
+  const p3 = p2.filter((i) => hasTapped.has(i.user));
+  const p4 = p3.filter((i) => gotReply.has(i.user));
+  const p5 = p4.filter((i) => hasUsed.has(i.user));
+  const p6 = p5.filter((i) => (useDays.get(i.user)?.size ?? 0) > 1);
+  return [["installed", "Installed", p0], ["signed", "Signed in", p1], ["setup", "Finished setup", p2], ["tapped", "Tapped the bubble", p3], ["reply", "Got a reply", p4], ["used", "Used a reply", p5], ["again", "Used it again another day", p6]].map(([key2, label, l]) => ({ key: key2, label, n: l.length }));
+}
+var NEW_PEOPLE_MAX = 40;
+var phoneName = (maker, model) => maker && model?.toLowerCase().startsWith(`${maker.toLowerCase()} `) ? model : [maker, model].filter(Boolean).join(" ") || null;
+function overviews(w, sets, moments) {
+  const day = dayStart(w.today);
+  const started = w.data.countFrom ? t4(w.data.countFrom) : -Infinity;
+  const names = new Map(w.people.map((p) => [p.id, p.name]));
+  const joins = w.people.filter((p) => !p.returning).map((p) => t4(p.signupAt));
+  const firstTap = /* @__PURE__ */ new Map();
+  for (const v of w.visits) firstTap.set(v.id, Math.min(firstTap.get(v.id) ?? Infinity, v.start));
+  const finished = w.installs.filter((i) => i.user !== null).map((i) => i.homeAt ?? (i.user === null ? void 0 : firstTap.get(i.user))).filter((at) => at !== void 0);
+  const chats = (w.data.chatTurns ?? []).filter((r) => w.ids.has(r.id)).map((r) => t4(r.at));
+  const where = (i) => {
+    if (i.user && sets.hasUsed.has(i.user)) return { where: "Used a reply", tone: "good" };
+    if (i.user && sets.gotReply.has(i.user)) return { where: "Got a reply, didn\u2019t use it yet", tone: "plain" };
+    if (i.user && sets.hasTapped.has(i.user)) return { where: "Tapped the bubble, no reply yet", tone: "plain" };
+    if (i.homeAt !== null) return { where: "Finished setup, hasn\u2019t tapped the bubble", tone: "plain" };
+    const last = i.screens[i.screens.length - 1];
+    if (!last) return { where: i.user ? "Signed in" : "Opened the app", tone: "plain" };
+    return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at \u201C${screenName(last.screen)}\u201D`, tone: "plain" } : { where: `Stopped at \u201C${screenName(last.screen)}\u201D`, tone: "bad" };
+  };
+  const one = (from, to, bFrom, bTo) => {
+    const known = bFrom >= started;
+    const within = (at, a, b) => at >= a && at < b;
+    const count = (times2) => ({ now: times2.filter((at) => within(at, from, to)).length, before: known ? times2.filter((at) => within(at, bFrom, bTo)).length : null });
+    const who = (a, b) => uniq(moments.filter((m) => within(m.at, a, b)), (m) => m.id);
+    const visits = w.visits.filter((v) => within(v.start, from, to));
+    const fresh = w.installs.filter((i) => within(i.at, from, to));
+    const times = /* @__PURE__ */ new Map();
+    for (const v of visits) times.set(v.id, (times.get(v.id) ?? 0) + 1);
+    const per = [...times.values()];
+    return {
+      installs: count(w.installs.map((i) => i.at)),
+      accounts: count(joins),
+      setup: count(finished),
+      active: { now: who(from, to), before: known ? who(bFrom, bTo) : null },
+      taps: count(w.visits.map((v) => v.start)),
+      used: count(w.visits.filter((v) => v.used).map((v) => v.start)),
+      chats: count(chats),
+      failed: count(w.visits.filter((v) => v.result === "failed").map((v) => v.start)),
+      limited: visits.filter((v) => v.result === "failed" && v.reason === "limit").length,
+      p50: quantile(waits(visits), 0.5),
+      path: pathOf(fresh, sets),
+      each: { people: per.length, taps: avg(visits.length, per.length), middle: quantile(per, 0.5), used: avg(visits.filter((v) => v.used).length, per.length), top: Math.max(0, ...per) },
+      newPeople: [...fresh].sort((a, b) => b.at - a.at).slice(0, NEW_PEOPLE_MAX).map((i) => ({
+        key: i.key,
+        id: i.user,
+        name: i.user ? names.get(i.user) ?? null : null,
+        phone: phoneName(i.maker, i.model),
+        at: new Date(i.at).toISOString(),
+        ...where(i)
+      }))
+    };
+  };
+  const end = w.now + 1;
+  return {
+    // "So far today" against yesterday up to the same time, so a morning never looks like a bad day.
+    day: one(day, end, day - DAY2, w.now - DAY2),
+    yesterday: one(day - DAY2, day, day - 2 * DAY2, day - DAY2),
+    week: one(day - 6 * DAY2, end, day - 13 * DAY2, w.now - 7 * DAY2)
   };
 }
 var appName = (v) => v.app ? ` in ${appLabel(v.app)}` : "";
@@ -825,19 +936,8 @@ function computeBoard(data, pick2, now = Date.now()) {
   const hasTapped = new Set(w.visits.map((v) => v.id));
   const gotReply = new Set(w.visits.filter((v) => v.result === "reply").map((v) => v.id));
   const hasUsed = new Set(w.visits.filter((v) => v.used).map((v) => v.id));
-  const step = (list_, f) => list_.filter(f);
+  const sets = { hasTapped, gotReply, hasUsed, useDays };
   const p0 = w.installs.filter((i) => i.at >= weekFrom);
-  const p1 = step(p0, (i) => i.user !== null);
-  const p2 = step(p1, (i) => i.homeAt !== null || hasTapped.has(i.user));
-  const p3 = step(p2, (i) => hasTapped.has(i.user));
-  const p4 = step(p3, (i) => gotReply.has(i.user));
-  const p5 = step(p4, (i) => hasUsed.has(i.user));
-  const p6 = step(p5, (i) => (useDays.get(i.user)?.size ?? 0) > 1);
-  const change = (rows, at, count = (r) => r.length) => ({
-    now: count(rows.filter((r) => at(r) >= day)),
-    before: count(rows.filter((r) => at(r) >= day - DAY2 && at(r) < now - DAY2))
-  });
-  const joins = w.people.filter((p) => !p.returning);
   const moments = [
     ...w.visits.map((v) => ({ id: v.id, at: v.start })),
     ...(data.chatTurns ?? []).filter((r) => w.ids.has(r.id)).map((r) => ({ id: r.id, at: t4(r.at) })),
@@ -870,19 +970,13 @@ function computeBoard(data, pick2, now = Date.now()) {
     versions: [...new Set(data.versions.map((v) => v.version).filter((v) => /^\d+(\.\d+)*$/.test(v)))].sort((a, b) => b.localeCompare(a, void 0, { numeric: true })),
     mainVersion: versionCounts[0]?.label ?? null,
     today: {
-      path: [["installed", "Installed", p0], ["signed", "Signed in", p1], ["setup", "Finished setup", p2], ["tapped", "Tapped the bubble", p3], ["reply", "Got a reply", p4], ["used", "Used a reply", p5], ["again", "Used it again another day", p6]].map(([key2, label, l]) => ({ key: key2, label, n: l.length })),
+      path: pathOf(p0, sets),
       usedWeek: usedWeek.size,
       usedWeekNew: p0.filter((i) => i.user && usedWeek.has(i.user)).length,
-      changes: {
-        installs: change(w.installs, (i) => i.at),
-        accounts: change(joins, (p) => t4(p.signupAt)),
-        active: change(moments, (m) => m.at, (r) => uniq(r, (m) => m.id)),
-        taps: change(w.visits, (v) => v.start),
-        used: change(w.visits.filter((v) => v.used), (v) => v.start)
-      },
       installs: eachDay(firstDay(w, 14), w.today, (d) => ({ label: dayLabel(d), n: w.installs.filter((i) => istDay(i.at) === d).length })),
       problems: findProblems(signals(w, onboarding(w, weekFrom))),
-      minPeople: MIN_PEOPLE
+      minPeople: MIN_PEOPLE,
+      overview: overviews(w, sets, moments)
     },
     onboarding: { all: onboarding(w, 0), day: onboarding(w, day) },
     overlay: { all: overlay(w, 0, requests), day: overlay(w, day, requests) },
@@ -901,7 +995,9 @@ function computeBoard(data, pick2, now = Date.now()) {
     speed: speedByHour(w),
     inapp: { all: inapp(w, 0), day: inapp(w, day) },
     retention: retention(w, { n: [...useDays.values()].filter((d) => d.size > 1).length, d: hasUsed.size }),
-    users: list2,
+    users: list2.slice(0, USERS_MAX),
+    usersTotal: list2.length,
+    stages: list2.reduce((n, u) => ({ ...n, [u.stage]: n[u.stage] + 1 }), { setup: 0, nobubble: 0, noreply: 0, once: 0, regular: 0 }),
     neverSignedIn: w.installs.filter((i) => i.user === null).length
   };
 }
@@ -966,7 +1062,9 @@ var TEAM_TEST_ACCOUNTS = [
   "a1421914-6d49-44fe-93f0-6bd376e0301b",
   // 24 Dec: two more of us (one ran builds that were never on Play).
   "65af9075-7efe-43f5-9116-dcf4ad6cbfd1",
-  "c3f52658-d409-4fbe-a742-12e508721e1c"
+  "c3f52658-d409-4fbe-a742-12e508721e1c",
+  // 27 Dec: one of us deleted their account on 26 Dec and started fresh on the same phone.
+  "c2bf46c7-ef1f-4fcf-9529-a2e8bdbe0085"
 ];
 var STARTS_AT = "2026-12-22T21:43:00+05:30";
 function startFrom(setting) {
@@ -1071,6 +1169,10 @@ function keepAlive(work) {
 }
 
 // server/ledger.ts
+function ledgerStart(countFrom) {
+  const cut = countFrom === null ? Number.NaN : Date.parse(countFrom);
+  return new Date(Number.isFinite(cut) ? cut - 864e5 : 0).toISOString();
+}
 var LEDGER_OVERLAP_MS = 3e4;
 var state = {
   overlay: /* @__PURE__ */ new Map(),
@@ -1078,24 +1180,72 @@ var state = {
   links: /* @__PURE__ */ new Map(),
   cursor: (/* @__PURE__ */ new Date(0)).toISOString(),
   readAt: 0,
+  /** When the last page arrived: a long first read that is still moving is not stuck. */
+  movedAt: 0,
   available: true,
   lastError: null
+};
+var DETAILS = /* @__PURE__ */ new Set([
+  "install_id",
+  "device_maker",
+  "device_model",
+  "os_version",
+  "platform",
+  "test_device",
+  "install_source",
+  "install_campaign",
+  "install_creator",
+  "app",
+  "panel",
+  "reason",
+  "wait_ms",
+  "duration_ms",
+  "surface",
+  "method",
+  "error_category"
+]);
+var texts = /* @__PURE__ */ new Map();
+var shared = (v) => {
+  if (typeof v !== "string") return v;
+  const known = texts.get(v);
+  if (known !== void 0) return known;
+  texts.set(v, v);
+  return v;
 };
 var zip = (columns, row) => Object.fromEntries(columns.map((c, i) => [c, row[i]]));
 function applyPage(page, into = state) {
   for (const r of page.overlay) {
     const row = zip(page.columns.overlay, r);
+    row.user = shared(row.user);
+    row.action = shared(row.action);
+    row.app = shared(row.app);
+    row.tc = shared(row.tc);
+    row.status = shared(row.status);
     into.overlay.set(row.id, row);
   }
   for (const r of page.funnel) {
     const row = zip(page.columns.funnel, r);
+    row.distinct = shared(row.distinct);
+    row.user = shared(row.user);
+    row.event = shared(row.event);
+    row.tc = shared(row.tc);
+    row.screen = shared(row.screen);
+    row.appVersion = shared(row.appVersion);
+    if (row.details) {
+      const kept = {};
+      for (const k in row.details) if (DETAILS.has(k)) kept[k] = k === "panel" ? row.details[k] : shared(row.details[k]);
+      row.details = kept;
+    }
     into.funnel.set(row.id, row);
   }
   for (const r of page.links) into.links.set(String(r[0]), String(r[1]).toLowerCase());
+  into.movedAt = Date.now();
 }
 async function refreshLedger(cfg) {
   if (!cfg.backendUrl || !cfg.backendAdminKey) return { ok: false, error: "backend not configured" };
   try {
+    const start = ledgerStart(cfg.countFrom);
+    if (state.cursor < start) state.cursor = start;
     for (let page = 0; page < 50; page += 1) {
       const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2/events?since=${encodeURIComponent(state.cursor)}&limit=20000`, {
         headers: { "x-admin-api-key": cfg.backendAdminKey },
@@ -1129,6 +1279,7 @@ async function refreshLedger(cfg) {
   }
 }
 var ledgerError = () => state.lastError;
+var ledgerMovedAt = () => state.movedAt;
 function ledgerView() {
   const overlay2 = [...state.overlay.values()];
   const funnel = [...state.funnel.values()];
@@ -1141,32 +1292,6 @@ function ledgerView() {
     funnelFrom: min(funnel.map((r) => r.at)),
     readAt: state.readAt
   };
-}
-
-// server/phones.ts
-var PLAY_TEST_MODELS = /* @__PURE__ */ new Set(["oneplus8pro"]);
-var isPlayTestPhone = (d) => typeof d?.device_model === "string" && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
-var isIphone = (d) => d?.platform === "ios";
-var NEAR_MS = 6 * 60 * 6e4;
-function ourWipedInstalls(rows, isTeam) {
-  const phoneOf = (r) => typeof r.d.device_model === "string" ? `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}` : null;
-  const ours = /* @__PURE__ */ new Map();
-  const unnamed = /* @__PURE__ */ new Map();
-  const named = new Set(rows.filter((r) => r.id).map((r) => r.install));
-  for (const r of rows) {
-    const phone = phoneOf(r);
-    if (!phone) continue;
-    const at = Date.parse(r.ts);
-    if (isTeam(r)) (ours.get(phone) ?? ours.set(phone, []).get(phone)).push(at);
-    else if (!named.has(r.install)) {
-      const u = unnamed.get(r.install);
-      if (u) {
-        u.from = Math.min(u.from, at);
-        u.to = Math.max(u.to, at);
-      } else unnamed.set(r.install, { phone, from: at, to: at });
-    }
-  }
-  return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
 }
 
 // server/posthog.ts
@@ -1557,7 +1682,7 @@ function phoneRows(ledger, userOf) {
   });
 }
 async function getDataset(cfg) {
-  if (!inflight || Date.now() - inflight.at > STUCK_MS) {
+  if (!inflight || Date.now() - Math.max(inflight.at, ledgerMovedAt()) > STUCK_MS) {
     const mine = { at: Date.now(), done: refresh(cfg).finally(() => {
       if (inflight === mine) inflight = null;
     }) };
@@ -1594,6 +1719,14 @@ async function refresh(cfg) {
   const start = /^\d{4}-\d{2}-\d{2}$/.test(cfg.dataStart) ? cfg.dataStart : "2026-09-11";
   const posthogAllowed = now >= state2.backoffUntil;
   let changed = false;
+  if (posthogAllowed && (!posthogRead || now - posthogRead.at > POSTHOG_STUCK_MS)) {
+    const mine = { at: now, done: readPosthog(cfg, start).finally(() => {
+      if (posthogRead === mine) posthogRead = null;
+    }) };
+    posthogRead = mine;
+    keepAlive(mine.done);
+  }
+  const posthogBy = now + (state2.history ? POSTHOG_WAIT_MS : POSTHOG_FIRST_WAIT_MS);
   if (!state2.backend || now - state2.backend.at >= BACKEND_MS) {
     const [backendResult, ledgerResult] = await Promise.allSettled([fetchBackend(cfg), refreshLedger(cfg)]);
     if (backendResult.status === "fulfilled") {
@@ -1611,16 +1744,7 @@ async function refresh(cfg) {
     if (ledgerResult.status === "fulfilled" && ledgerResult.value.ok) changed = true;
     else if (ledgerResult.status === "fulfilled" && ledgerResult.value.error !== "ledger not deployed") console.error("ledger refresh failed", ledgerResult.value.error);
   }
-  if (posthogAllowed || posthogRead) {
-    if (!posthogRead || now - posthogRead.at > POSTHOG_STUCK_MS) {
-      const mine = { at: now, done: readPosthog(cfg, start).finally(() => {
-        if (posthogRead === mine) posthogRead = null;
-      }) };
-      posthogRead = mine;
-      keepAlive(mine.done);
-    }
-    await Promise.race([posthogRead.done, new Promise((r) => setTimeout(r, state2.history ? POSTHOG_WAIT_MS : POSTHOG_FIRST_WAIT_MS))]);
-  }
+  if (posthogRead) await Promise.race([posthogRead.done, new Promise((r) => setTimeout(r, Math.max(0, posthogBy - Date.now())))]);
   if (posthogVersion !== builtPosthog) changed = true;
   if (!state2.backend) throw new Error(state2.lastError ?? "No data yet");
   if (!changed && lastBuilt) return lastBuilt.data;

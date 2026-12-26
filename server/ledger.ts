@@ -26,6 +26,15 @@ export interface LedgerFunnel {
   details?: Record<string, unknown> | null;
 }
 
+/**
+ * 27 Dec: rows from before counting started are never shown, and reading them all made the first load slow (18 MB and
+ * growing). A day of margin keeps the rows around the start whole. No start = the full history, as before.
+ */
+export function ledgerStart(countFrom: string | null): string {
+  const cut = countFrom === null ? Number.NaN : Date.parse(countFrom);
+  return new Date(Number.isFinite(cut) ? cut - 86_400_000 : 0).toISOString();
+}
+
 /** Re-read this much before the newest row seen: a batch committed a moment late is not missed (ids de-duplicate). */
 export const LEDGER_OVERLAP_MS = 30_000;
 
@@ -35,6 +44,8 @@ const state = {
   links: new Map<string, string>(),
   cursor: new Date(0).toISOString(),
   readAt: 0,
+  /** When the last page arrived: a long first read that is still moving is not stuck. */
+  movedAt: 0,
   available: true,
   lastError: null as string | null,
 };
@@ -48,19 +59,52 @@ type Page = {
   links: unknown[][];
 };
 
+/** The event details some number uses. The rest is not kept: with thousands of people it is most of the memory. */
+const DETAILS = new Set([
+  'install_id', 'device_maker', 'device_model', 'os_version', 'platform', 'test_device', 'install_source', 'install_campaign', 'install_creator',
+  'app', 'panel', 'reason', 'wait_ms', 'duration_ms', 'surface', 'method', 'error_category',
+]);
+/** One copy of each repeated short text (install ids, phone models, screens, accounts) instead of one per row. */
+const texts = new Map<string, string>();
+const shared = <T>(v: T): T => {
+  if (typeof v !== 'string') return v;
+  const known = texts.get(v);
+  if (known !== undefined) return known as T;
+  texts.set(v, v);
+  return v;
+};
+
 const zip = <T>(columns: string[], row: unknown[]) => Object.fromEntries(columns.map((c, i) => [c, row[i]])) as T;
 
 /** Applies one page to the in-memory ledger. Exported for tests. */
 export function applyPage(page: Page, into = state): void {
   for (const r of page.overlay) {
     const row = zip<LedgerOverlay>(page.columns.overlay, r);
+    row.user = shared(row.user);
+    row.action = shared(row.action);
+    row.app = shared(row.app);
+    row.tc = shared(row.tc);
+    row.status = shared(row.status);
     into.overlay.set(row.id, row);
   }
   for (const r of page.funnel) {
     const row = zip<LedgerFunnel>(page.columns.funnel, r);
+    row.distinct = shared(row.distinct);
+    row.user = shared(row.user);
+    row.event = shared(row.event);
+    row.tc = shared(row.tc);
+    row.screen = shared(row.screen);
+    row.appVersion = shared(row.appVersion);
+    // A panel id is on a few rows only, so it is kept as it came.
+    if (row.details) {
+      const kept: Record<string, unknown> = {};
+      for (const k in row.details) if (DETAILS.has(k)) kept[k] = k === 'panel' ? row.details[k] : shared(row.details[k]);
+      row.details = kept;
+    }
     into.funnel.set(row.id, row);
   }
   for (const r of page.links) into.links.set(String(r[0]), String(r[1]).toLowerCase());
+  into.movedAt = Date.now();
 }
 
 /**
@@ -70,6 +114,8 @@ export function applyPage(page: Page, into = state): void {
 export async function refreshLedger(cfg: Config): Promise<{ ok: boolean; error?: string }> {
   if (!cfg.backendUrl || !cfg.backendAdminKey) return { ok: false, error: 'backend not configured' };
   try {
+    const start = ledgerStart(cfg.countFrom);
+    if (state.cursor < start) state.cursor = start;
     for (let page = 0; page < 50; page += 1) {
       const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2/events?since=${encodeURIComponent(state.cursor)}&limit=20000`, {
         headers: { 'x-admin-api-key': cfg.backendAdminKey },
@@ -109,6 +155,8 @@ export async function refreshLedger(cfg: Config): Promise<{ ok: boolean; error?:
 /** The last ledger refresh error, or null when the latest refresh read everything. */
 export const ledgerError = (): string | null => state.lastError;
 
+export const ledgerMovedAt = (): number => state.movedAt;
+
 export interface LedgerView {
   overlay: LedgerOverlay[];
   funnel: LedgerFunnel[];
@@ -138,6 +186,8 @@ export function resetLedger(): void {
   state.overlay.clear();
   state.funnel.clear();
   state.links.clear();
+  texts.clear();
+  state.movedAt = 0;
   state.cursor = new Date(0).toISOString();
   state.readAt = 0;
   state.available = true;

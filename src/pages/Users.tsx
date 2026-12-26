@@ -26,7 +26,7 @@ export function UsersPage({ data, openUser }: PageProps) {
       <div className="stages" role="group" aria-label="Groups">
         {([['all', 'Everyone'], ...STAGES] as [Stage | 'all', string][]).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={stage === k} onClick={() => { setStage(k); setShow(PAGE); }}>
-            <b>{int(k === 'all' ? data.users.length : data.users.filter((u) => u.stage === k).length)}</b><span>{label}</span>
+            <b>{int(k === 'all' ? data.usersTotal : data.stages[k])}</b><span>{label}</span>
           </button>
         ))}
       </div>
@@ -54,6 +54,7 @@ export function UsersPage({ data, openUser }: PageProps) {
               </table>
             )}
             {rows.length > show && <button type="button" className="btn more" onClick={() => setShow(show + PAGE)}>Show more ({int(rows.length - show)} left)</button>}
+            {data.usersTotal > data.users.length && <p className="note">The list and the download hold the {int(data.users.length)} people seen most recently.</p>}
             <p className="note">Dark squares are bubble days, light purple ones are app-only days.</p>
           </>
         )}

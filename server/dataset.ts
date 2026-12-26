@@ -15,7 +15,7 @@
 import { applyCountFrom } from './count-from';
 import type { Config } from './config';
 import { keepAlive } from './keep-alive';
-import { type LedgerView, ledgerError, ledgerView, refreshLedger } from './ledger';
+import { type LedgerView, ledgerError, ledgerMovedAt, ledgerView, refreshLedger } from './ledger';
 import { isIphone, isPlayTestPhone, ourWipedInstalls } from './phones';
 import { hogql, isRateLimit } from './posthog';
 import { oneReplyPerTurn } from './replies';
@@ -413,7 +413,7 @@ function phoneRows(ledger: LedgerView, userOf: (f: { user: string | null; distin
 
 /** Returns the freshest dataset this instance can give without exceeding PostHog's budget. */
 export async function getDataset(cfg: Config): Promise<Dataset> {
-  if (!inflight || Date.now() - inflight.at > STUCK_MS) {
+  if (!inflight || Date.now() - Math.max(inflight.at, ledgerMovedAt()) > STUCK_MS) {
     const mine = { at: Date.now(), done: refresh(cfg).finally(() => { if (inflight === mine) inflight = null; }) };
     inflight = mine;
   }
@@ -455,6 +455,14 @@ async function refresh(cfg: Config): Promise<Dataset> {
   const posthogAllowed = now >= state.backoffUntil;
   let changed = false;
 
+  // 27 Dec: started together with our own database, not after it, so the first page waits for the slower one only.
+  if (posthogAllowed && (!posthogRead || now - posthogRead.at > POSTHOG_STUCK_MS)) {
+    const mine = { at: now, done: readPosthog(cfg, start).finally(() => { if (posthogRead === mine) posthogRead = null; }) };
+    posthogRead = mine;
+    keepAlive(mine.done);
+  }
+  const posthogBy = now + (state.history ? POSTHOG_WAIT_MS : POSTHOG_FIRST_WAIT_MS);
+
   if (!state.backend || now - state.backend.at >= BACKEND_MS) {
     // 6 Nov: the ledger (overlay, sessions, onboarding) refreshes with the backend, in parallel.
     const [backendResult, ledgerResult] = await Promise.allSettled([fetchBackend(cfg), refreshLedger(cfg)]);
@@ -475,14 +483,7 @@ async function refresh(cfg: Config): Promise<Dataset> {
     else if (ledgerResult.status === 'fulfilled' && ledgerResult.value.error !== 'ledger not deployed') console.error('ledger refresh failed', ledgerResult.value.error);
   }
 
-  if (posthogAllowed || posthogRead) {
-    if (!posthogRead || now - posthogRead.at > POSTHOG_STUCK_MS) {
-      const mine = { at: now, done: readPosthog(cfg, start).finally(() => { if (posthogRead === mine) posthogRead = null; }) };
-      posthogRead = mine;
-      keepAlive(mine.done);
-    }
-    await Promise.race([posthogRead.done, new Promise((r) => setTimeout(r, state.history ? POSTHOG_WAIT_MS : POSTHOG_FIRST_WAIT_MS))]);
-  }
+  if (posthogRead) await Promise.race([posthogRead.done, new Promise((r) => setTimeout(r, Math.max(0, posthogBy - Date.now())))]);
   if (posthogVersion !== builtPosthog) changed = true;
   // PostHog unavailable and never read: still serve backend numbers; PostHog-only cards show as unavailable.
   if (!state.backend) throw new Error(state.lastError ?? 'No data yet');
