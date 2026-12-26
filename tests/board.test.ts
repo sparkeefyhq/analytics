@@ -5,7 +5,9 @@ import { computeBoard, computePerson } from '../server/board';
 import { applyCountFrom } from '../server/count-from';
 import { assemble, classOf, withLedger } from '../server/dataset';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
+import { startedFresh } from '../server/phones';
 import { findProblems, type Signals } from '../server/problems';
+import { pickJoined, rate, readyOn, rowsOf } from '../src/returns';
 
 /**
  * Launch week with six phones, sent exactly as the backend sends it and read by the same code as the live
@@ -89,12 +91,53 @@ test('Today: the path from install to using it again, including people who never
 });
 
 test('Today so far is compared with yesterday up to the same time, not the whole day', () => {
-  const c = board().today.changes;
+  const c = board().today.overview.day;
   assert.deepEqual(c.installs, { now: 3, before: 1 }); // Bo installed at 12:00 sharp yesterday: after "this time"
   assert.deepEqual(c.accounts, { now: 1, before: 1 });
   assert.deepEqual(c.taps, { now: 3, before: 1 });
   assert.deepEqual(c.used, { now: 1, before: 1 });
   assert.deepEqual(c.active, { now: 4, before: 1 }); // Asha, Bo, Chi and the returning account; yesterday only Asha by now
+});
+
+test('Today: everything about one period, with nothing to compare when counting had not started', () => {
+  const o = board().today.overview;
+  assert.deepEqual([o.day.setup, o.day.chats, o.day.failed, o.day.limited], [{ now: 0, before: 1 }, { now: 2, before: 0 }, { now: 1, before: 0 }, 0]);
+  assert.deepEqual([o.yesterday.installs, o.yesterday.taps, o.week.installs, o.week.active], [{ now: 2, before: null }, { now: 1, before: null }, { now: 5, before: null }, { now: 4, before: null }]);
+  assert.deepEqual(o.week.path, board().today.path);
+  // Today: Asha tapped once and used it, Bo tapped twice. Yesterday only Asha. The week: two each.
+  assert.deepEqual([o.day.each, o.yesterday.each, o.week.each], [
+    { people: 2, taps: 1.5, middle: 1.5, used: 0.5, top: 2 }, { people: 1, taps: 1, middle: 1, used: 1, top: 1 }, { people: 2, taps: 2, middle: 2, used: 1, top: 2 },
+  ]);
+  assert.deepEqual(o.day.path.map((s) => s.n), [3, 1, 0, 0, 0, 0, 0]);
+  assert.deepEqual(o.week.newPeople.map((p) => [p.name, p.phone, p.where, p.tone]), [
+    [null, 'Vivo', 'In setup now, at “Turn on accessibility”', 'plain'], ['Chi', 'Samsung', 'Stopped at “Turn on notifications”', 'bad'], [null, 'Vivo', 'Stopped at “Turn on accessibility”', 'bad'],
+    ['Bo', 'Xiaomi', 'Tapped the bubble, no reply yet', 'plain'], ['Asha', 'Samsung', 'Used a reply', 'good'],
+  ]);
+});
+
+test('Day 1, 7 and 30: only finished days count, and the filters add up', () => {
+  const no = (n: number) => Array<number | null>(30).fill(null).map((_, i) => (i < n ? 1 : null));
+  // Today is day 110. Joined on day 100 (4 people), 105 (2) and 109 (1); one person of each came back every day so far.
+  const joined = [[100, 4, 10], [105, 2, 5], [109, 1, 1]].map(([day, people, k]) => ({ label: String(day), day, people, app: no(k), bubble: no(k).map((x) => (x === null ? null : 0)) }));
+  assert.deepEqual(rate(joined, 110, 'app', 1), { n: 2, d: 6 }); // day 109's next day is today
+  assert.deepEqual(rate(joined, 110, 'app', 7), { n: 1, d: 4 });
+  assert.deepEqual(rate(joined, 110, 'app', 30), { n: 0, d: 0 });
+  assert.deepEqual(rate(joined, 110, 'bubble', 1), { n: 0, d: 6 });
+  assert.deepEqual([readyOn(joined, 7), readyOn(joined, 30), readyOn([], 1)], [108, 131, null]);
+  assert.deepEqual(['all', '30', '7'].map((s) => pickJoined(joined, 110, s as 'all').length), [3, 3, 2]);
+  const weeks = rowsOf(joined, 110, 'app', 'week', [1, 7], String);
+  assert.deepEqual(weeks.map((r) => [r.label, r.people, r.cells.map((c) => c.rate), r.cells.map((c) => c.soFar)]), [['109 – 110', 1, [{ n: 1, d: 1 }, null], [true, false]], ['102 – 108', 2, [{ n: 1, d: 2 }, null], [false, false]], ['95 – 101', 4, [{ n: 1, d: 4 }, { n: 1, d: 4 }], [false, false]]]);
+});
+
+test('someone who deletes their account and starts fresh is one person, not two', () => {
+  const r = (install: string, at: string, event: string, screen: string | null = null, user: string | null = null, model = 'M1') => ({ install, id: user, ts: day1(at), event, screen, d: { device_model: model, os_version: '14' } });
+  const old = [r('old', '09:00', 'first_open'), r('old', '09:05', 'screen_viewed', 'StartJourney')]; // what is left of it
+  const fresh = [r('new', '10:00', 'first_open'), r('new', '10:05', 'screen_viewed', 'FoundAccount', BO), r('new', '10:06', 'signup_completed', null, BO)];
+  assert.deepEqual([...startedFresh([...old, ...fresh])], ['old']);
+  assert.deepEqual([...startedFresh([...old.map((x) => ({ ...x, d: { ...x.d, device_model: 'M2' } })), ...fresh])], []); // another phone
+  assert.deepEqual([...startedFresh([...old, ...fresh.filter((x) => x.event !== 'signup_completed')])], []); // kept the account they had
+  assert.deepEqual([...startedFresh([old[0], ...fresh])], []); // never got as far as signing in: someone else
+  assert.deepEqual([...startedFresh([...old, ...fresh.filter((x) => x.screen !== 'FoundAccount')])], []); // a plain new person
 });
 
 test('Onboarding: reached, stopped and time per screen; someone still on a screen has not stopped', () => {
@@ -132,8 +175,8 @@ test('In-app and Retention', () => {
   assert.deepEqual([b.inapp.all.messages, b.inapp.all.answered, b.inapp.all.failed, b.inapp.all.copied, b.inapp.all.limit], [3, 2, 1, 1, 1]);
   assert.deepEqual(b.inapp.all.screens, [{ label: 'Home', n: 2 }, { label: 'Chat with Keefie', n: 1 }]);
   assert.deepEqual(b.retention.active, { today: 4, week: 4, month: 4 });
-  assert.deepEqual(b.retention.cohorts.map((c) => [c.label, c.people, c.back[0], c.soFar]), [['27 Dec', 2, 2, 0], ['28 Dec', 1, null, null]]);
-  assert.deepEqual(b.retention.nextDay, { n: 0, d: 0 }); // yesterday's joiners' next day is not over yet
+  assert.deepEqual(b.retention.joined.map((j) => [j.label, j.people, j.app[0], j.bubble[0], j.app[1]]), [['27 Dec', 2, 2, 2, null], ['28 Dec', 1, null, null, null]]);
+  assert.deepEqual(rate(b.retention.joined, b.retention.today, 'app', 1), { n: 0, d: 0 }); // yesterday's joiners' next day is not over yet
   assert.deepEqual(b.retention.again, { n: 1, d: 1 });
 });
 

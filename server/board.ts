@@ -25,7 +25,25 @@ export const dayLabel = (day: number) => new Date(dayStart(day) + IST).toLocaleD
 
 export type RangeKey = 'all' | 'day';
 export interface Bar { label: string; n: number }
-export interface Change { now: number; before: number }
+export type Period = 'day' | 'yesterday' | 'week';
+/** `before` is null when counting had not started for all of the time it would be compared with. */
+export interface Compared { now: number; before: number | null }
+export interface NewPerson { key: string; id: string | null; name: string | null; phone: string | null; at: string; where: string; tone: 'good' | 'plain' | 'bad' }
+/** Everything that happened in one period, for the Today page. */
+export interface Overview {
+  installs: Compared; accounts: Compared; setup: Compared; active: Compared; taps: Compared; used: Compared; chats: Compared; failed: Compared;
+  /** Of the failed taps, how many were stopped by the usage limit: nothing broke. */
+  limited: number;
+  /** Usual wait for a reply. */
+  p50: number | null;
+  /** Everyone who installed in the period, and how far each one is by now. */
+  path: { key: string; label: string; n: number }[];
+  newPeople: NewPerson[];
+  /** Of the people who tapped the bubble in the period: times each, times for the middle person, replies used each, and the busiest person's taps. */
+  each: { people: number; taps: number | null; middle: number | null; used: number | null; top: number };
+}
+/** One joining day: how many of them were active k days later. null = that day has not come yet. */
+export interface Joined { label: string; day: number; people: number; app: (number | null)[]; bubble: (number | null)[] }
 export type Stage = 'setup' | 'nobubble' | 'noreply' | 'once' | 'regular';
 
 export interface OnboardingBoard {
@@ -104,10 +122,10 @@ export interface Board {
     path: { key: string; label: string; n: number }[];
     usedWeek: number;
     usedWeekNew: number;
-    changes: { installs: Change; accounts: Change; active: Change; taps: Change; used: Change };
     installs: { label: string; n: number }[];
     problems: Problem[];
     minPeople: number;
+    overview: Record<Period, Overview>;
   };
   onboarding: Record<RangeKey, OnboardingBoard>;
   overlay: Record<RangeKey, OverlayBoard>;
@@ -123,21 +141,29 @@ export interface Board {
   speed: { label: string; p95: number | null; n: number }[];
   inapp: Record<RangeKey, InappBoard>;
   retention: {
-    nextDay: { n: number; d: number };
     again: { n: number; d: number };
     active: { today: number; week: number; month: number };
-    /** back[k] = people active k days after joining; null = that day has not come yet. */
-    cohorts: { label: string; people: number; back: (number | null)[]; soFar: number | null }[];
     days: { label: string; n: number }[];
+    /** India day number of today; a day k is over once joined day + k is before it. */
+    today: number;
+    /** Every joining day of the last 90, oldest first. */
+    joined: Joined[];
   };
+  /** The people seen last, at most USERS_MAX: the whole answer must stay under the host's 4.5 MB. */
   users: BoardUser[];
+  /** Everyone, also when the list is cut. */
+  usersTotal: number;
+  stages: Record<Stage, number>;
   neverSignedIn: number;
 }
 
 /** Phone events that mean a person was in the app (the rest can fire in the background). */
 const PRESENCE = new Set(['app_open', 'wingman_opened', 'response_completed', 'screen_viewed', 'onboarding_step', 'chat_reply_copied', 'overlay_opened', 'recommendation_card_clicked', 'calendar_event_created', 'reminder_created']);
+export const USERS_MAX = 5_000;
 const LOGIN_OK = new Set(['login_completed', 'signup_completed']);
-const COHORT_DAYS = 7;
+/** Day 1 to day 30, for everyone who joined in the last 90 days. */
+const RETURN_DAYS = 30;
+const JOINED_DAYS = 90;
 
 interface World {
   data: Dataset;
@@ -301,23 +327,86 @@ function retention(w: World, repeatUse: { n: number; d: number }): Board['retent
     const day = istDay(t(p.signupAt));
     (joined.get(day) ?? joined.set(day, []).get(day)!).push(p.id);
   }
-  const cameBack = (ids: string[], day: number) => ids.filter((id) => w.active.get(id)?.has(day)).length;
-  let n = 0;
-  let d = 0;
-  for (const [day, ids] of joined) {
-    if (day + 1 >= w.today) continue; // their next day is not over yet
-    d += ids.length;
-    n += cameBack(ids, day + 1);
-  }
+  const cameBack = (ids: string[], day: number, level: 1 | 2 = 1) => ids.filter((id) => (w.active.get(id)?.get(day) ?? 0) >= level).length;
+  const after = (ids: string[], day: number, level: 1 | 2) => Array.from({ length: RETURN_DAYS }, (_, k) => (day + k + 1 > w.today ? null : cameBack(ids, day + k + 1, level)));
   return {
-    nextDay: { n, d }, again: repeatUse,
+    again: repeatUse,
     active: { today: activeBetween(w, w.today, w.today), week: activeBetween(w, w.today - 6, w.today), month: activeBetween(w, w.today - 29, w.today) },
-    cohorts: [...joined.entries()].filter(([day]) => day > w.today - 14).sort((a, b) => a[0] - b[0]).map(([day, ids]) => ({
-      label: dayLabel(day), people: ids.length,
-      back: Array.from({ length: COHORT_DAYS }, (_, k) => (day + k + 1 > w.today ? null : cameBack(ids, day + k + 1))),
-      soFar: w.today - day - 1 >= 0 && w.today - day - 1 < COHORT_DAYS ? w.today - day - 1 : null,
-    })),
     days: eachDay(firstDay(w, 14), w.today, (day) => ({ label: dayLabel(day), n: activeBetween(w, day, day) })),
+    today: w.today,
+    joined: [...joined.entries()].filter(([day]) => day > w.today - JOINED_DAYS).sort((a, b) => a[0] - b[0])
+      .map(([day, ids]) => ({ label: dayLabel(day), day, people: ids.length, app: after(ids, day, 1), bubble: after(ids, day, 2) })),
+  };
+}
+
+type Sets = { hasTapped: Set<string>; gotReply: Set<string>; hasUsed: Set<string>; useDays: Map<string, Set<number>> };
+
+/** How far a group of installs got. Each step needs the one before it, so the bars only go down. */
+function pathOf(p0: Install[], { hasTapped, gotReply, hasUsed, useDays }: Sets) {
+  const p1 = p0.filter((i) => i.user !== null);
+  const p2 = p1.filter((i) => i.homeAt !== null || hasTapped.has(i.user!));
+  const p3 = p2.filter((i) => hasTapped.has(i.user!));
+  const p4 = p3.filter((i) => gotReply.has(i.user!));
+  const p5 = p4.filter((i) => hasUsed.has(i.user!));
+  const p6 = p5.filter((i) => (useDays.get(i.user!)?.size ?? 0) > 1);
+  return ([['installed', 'Installed', p0], ['signed', 'Signed in', p1], ['setup', 'Finished setup', p2], ['tapped', 'Tapped the bubble', p3], ['reply', 'Got a reply', p4], ['used', 'Used a reply', p5], ['again', 'Used it again another day', p6]] as [string, string, Install[]][])
+    .map(([key, label, l]) => ({ key, label, n: l.length }));
+}
+
+const NEW_PEOPLE_MAX = 40;
+/** Some makers already put their name in the model: "Infinix X6873", not "Infinix Infinix X6873". */
+const phoneName = (maker: string | null, model: string | null) =>
+  maker && model?.toLowerCase().startsWith(`${maker.toLowerCase()} `) ? model : [maker, model].filter(Boolean).join(' ') || null;
+
+function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]): Record<Period, Overview> {
+  const day = dayStart(w.today);
+  const started = w.data.countFrom ? t(w.data.countFrom) : -Infinity;
+  const names = new Map(w.people.map((p) => [p.id, p.name]));
+  const joins = w.people.filter((p) => !p.returning).map((p) => t(p.signupAt));
+  const firstTap = new Map<string, number>();
+  for (const v of w.visits) firstTap.set(v.id, Math.min(firstTap.get(v.id) ?? Infinity, v.start));
+  // Finished setup at the first Home, or at the first bubble tap where an older app never said it reached Home.
+  const finished = w.installs.filter((i) => i.user !== null).map((i) => i.homeAt ?? (i.user === null ? undefined : firstTap.get(i.user))).filter((at): at is number => at !== undefined);
+  const chats = (w.data.chatTurns ?? []).filter((r) => w.ids.has(r.id)).map((r) => t(r.at));
+  const where = (i: Install): Pick<NewPerson, 'where' | 'tone'> => {
+    if (i.user && sets.hasUsed.has(i.user)) return { where: 'Used a reply', tone: 'good' };
+    if (i.user && sets.gotReply.has(i.user)) return { where: 'Got a reply, didn’t use it yet', tone: 'plain' };
+    if (i.user && sets.hasTapped.has(i.user)) return { where: 'Tapped the bubble, no reply yet', tone: 'plain' };
+    if (i.homeAt !== null) return { where: 'Finished setup, hasn’t tapped the bubble', tone: 'plain' };
+    const last = i.screens[i.screens.length - 1];
+    if (!last) return { where: i.user ? 'Signed in' : 'Opened the app', tone: 'plain' };
+    return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at “${screenName(last.screen)}”`, tone: 'plain' } : { where: `Stopped at “${screenName(last.screen)}”`, tone: 'bad' };
+  };
+  const one = (from: number, to: number, bFrom: number, bTo: number): Overview => {
+    const known = bFrom >= started;
+    const within = (at: number, a: number, b: number) => at >= a && at < b;
+    const count = (times: number[]): Compared => ({ now: times.filter((at) => within(at, from, to)).length, before: known ? times.filter((at) => within(at, bFrom, bTo)).length : null });
+    const who = (a: number, b: number) => uniq(moments.filter((m) => within(m.at, a, b)), (m) => m.id);
+    const visits = w.visits.filter((v) => within(v.start, from, to));
+    const fresh = w.installs.filter((i) => within(i.at, from, to));
+    const times = new Map<string, number>();
+    for (const v of visits) times.set(v.id, (times.get(v.id) ?? 0) + 1);
+    const per = [...times.values()];
+    return {
+      installs: count(w.installs.map((i) => i.at)), accounts: count(joins), setup: count(finished),
+      active: { now: who(from, to), before: known ? who(bFrom, bTo) : null },
+      taps: count(w.visits.map((v) => v.start)), used: count(w.visits.filter((v) => v.used).map((v) => v.start)),
+      chats: count(chats), failed: count(w.visits.filter((v) => v.result === 'failed').map((v) => v.start)),
+      limited: visits.filter((v) => v.result === 'failed' && v.reason === 'limit').length,
+      p50: quantile(waits(visits), 0.5),
+      path: pathOf(fresh, sets),
+      each: { people: per.length, taps: avg(visits.length, per.length), middle: quantile(per, 0.5), used: avg(visits.filter((v) => v.used).length, per.length), top: Math.max(0, ...per) },
+      newPeople: [...fresh].sort((a, b) => b.at - a.at).slice(0, NEW_PEOPLE_MAX).map((i) => ({
+        key: i.key, id: i.user, name: i.user ? names.get(i.user) ?? null : null, phone: phoneName(i.maker, i.model), at: new Date(i.at).toISOString(), ...where(i),
+      })),
+    };
+  };
+  const end = w.now + 1;
+  return {
+    // "So far today" against yesterday up to the same time, so a morning never looks like a bad day.
+    day: one(day, end, day - DAY, w.now - DAY),
+    yesterday: one(day - DAY, day, day - 2 * DAY, day - DAY),
+    week: one(day - 6 * DAY, end, day - 13 * DAY, w.now - 7 * DAY),
   };
 }
 
@@ -467,21 +556,9 @@ export function computeBoard(data: Dataset, pick: { audience: Audience; version:
   const gotReply = new Set(w.visits.filter((v) => v.result === 'reply').map((v) => v.id));
   const hasUsed = new Set(w.visits.filter((v) => v.used).map((v) => v.id));
 
-  // The path: everyone who installed in the last 7 days. Each step needs the one before it, so the bars only go down.
-  const step = (list_: Install[], f: (i: Install) => boolean) => list_.filter(f);
+  const sets: Sets = { hasTapped, gotReply, hasUsed, useDays };
   const p0 = w.installs.filter((i) => i.at >= weekFrom);
-  const p1 = step(p0, (i) => i.user !== null);
-  const p2 = step(p1, (i) => i.homeAt !== null || hasTapped.has(i.user!));
-  const p3 = step(p2, (i) => hasTapped.has(i.user!));
-  const p4 = step(p3, (i) => gotReply.has(i.user!));
-  const p5 = step(p4, (i) => hasUsed.has(i.user!));
-  const p6 = step(p5, (i) => (useDays.get(i.user!)?.size ?? 0) > 1);
 
-  // "So far today" against yesterday up to the same time, so a morning never looks like a bad day.
-  const change = <T>(rows: T[], at: (r: T) => number, count: (r: T[]) => number = (r) => r.length): Change => ({
-    now: count(rows.filter((r) => at(r) >= day)), before: count(rows.filter((r) => at(r) >= day - DAY && at(r) < now - DAY)),
-  });
-  const joins = w.people.filter((p) => !p.returning);
   const moments = [
     ...w.visits.map((v) => ({ id: v.id, at: v.start })),
     ...(data.chatTurns ?? []).filter((r) => w.ids.has(r.id)).map((r) => ({ id: r.id, at: t(r.at) })),
@@ -510,16 +587,12 @@ export function computeBoard(data: Dataset, pick: { audience: Audience; version:
     versions: [...new Set(data.versions.map((v) => v.version).filter((v) => /^\d+(\.\d+)*$/.test(v)))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })),
     mainVersion: versionCounts[0]?.label ?? null,
     today: {
-      path: [['installed', 'Installed', p0], ['signed', 'Signed in', p1], ['setup', 'Finished setup', p2], ['tapped', 'Tapped the bubble', p3], ['reply', 'Got a reply', p4], ['used', 'Used a reply', p5], ['again', 'Used it again another day', p6]]
-        .map(([key, label, l]) => ({ key: key as string, label: label as string, n: (l as Install[]).length })),
+      path: pathOf(p0, sets),
       usedWeek: usedWeek.size, usedWeekNew: p0.filter((i) => i.user && usedWeek.has(i.user)).length,
-      changes: {
-        installs: change(w.installs, (i) => i.at), accounts: change(joins, (p) => t(p.signupAt)), active: change(moments, (m) => m.at, (r) => uniq(r, (m) => m.id)),
-        taps: change(w.visits, (v) => v.start), used: change(w.visits.filter((v) => v.used), (v) => v.start),
-      },
       installs: eachDay(firstDay(w, 14), w.today, (d) => ({ label: dayLabel(d), n: w.installs.filter((i) => istDay(i.at) === d).length })),
       problems: findProblems(signals(w, onboarding(w, weekFrom))),
       minPeople: MIN_PEOPLE,
+      overview: overviews(w, sets, moments),
     },
     onboarding: { all: onboarding(w, 0), day: onboarding(w, day) },
     overlay: { all: overlay(w, 0, requests), day: overlay(w, day, requests) },
@@ -534,7 +607,8 @@ export function computeBoard(data: Dataset, pick: { audience: Audience; version:
     speed: speedByHour(w),
     inapp: { all: inapp(w, 0), day: inapp(w, day) },
     retention: retention(w, { n: [...useDays.values()].filter((d) => d.size > 1).length, d: hasUsed.size }),
-    users: list,
+    users: list.slice(0, USERS_MAX), usersTotal: list.length,
+    stages: list.reduce<Record<Stage, number>>((n, u) => ({ ...n, [u.stage]: n[u.stage] + 1 }), { setup: 0, nobubble: 0, noreply: 0, once: 0, regular: 0 }),
     neverSignedIn: w.installs.filter((i) => i.user === null).length,
   };
 }

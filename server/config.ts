@@ -25,6 +25,8 @@ const TEAM_TEST_ACCOUNTS = [
   // 24 Dec: two more of us (one ran builds that were never on Play).
   '65af9075-7efe-43f5-9116-dcf4ad6cbfd1',
   'c3f52658-d409-4fbe-a742-12e508721e1c',
+  // 27 Dec: one of us deleted their account on 26 Dec and started fresh on the same phone.
+  'c2bf46c7-ef1f-4fcf-9529-a2e8bdbe0085',
 ];
 
 /**

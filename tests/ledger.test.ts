@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { applyCountFrom } from '../server/count-from';
 import { assemble, withLedger } from '../server/dataset';
-import { applyPage, ledgerView, resetLedger } from '../server/ledger';
+import { applyPage, ledgerStart, ledgerView, resetLedger } from '../server/ledger';
 import { computeBoard } from '../server/board';
 
 // 6 Nov: our own ledger replaces PostHog from its first row on; the dashboard's numbers built from it
@@ -139,4 +140,41 @@ test('6 Nov: every PostHog time filter says UTC (a bare toDateTime is read as IS
   const { baseFilter } = await import('../server/dataset');
   const f = baseFilter({ ...cfgFull, excludedIds: new Set() } as never, '2026-11-06 10:00:00');
   assert.match(f, /toDateTime\('2026-11-06 10:00:00', 'UTC'\)/);
+});
+
+test('reads our own records from a day before counting started, not from the first day ever', () => {
+  assert.equal(ledgerStart('2026-12-22T21:43:00+05:30'), '2026-12-21T16:13:00.000Z');
+  assert.equal(ledgerStart(null), '1970-01-01T00:00:00.000Z');
+});
+
+test('every event detail a number uses is kept, and nothing else', () => {
+  const dir = new URL('../server/', import.meta.url);
+  const used = new Set<string>();
+  for (const file of readdirSync(dir)) {
+    const code = readFileSync(new URL(file, dir), 'utf8');
+    for (const m of code.matchAll(/(?:\.d|\bdetails\?|\bdetails|\bd\?)\.([a-z]+(?:_[a-z]+)*)\b(?!\()/g)) used.add(m[1]);
+    for (const m of code.matchAll(/\b(?:label|s)\('([a-z]+(?:_[a-z]+)+)'\)/g)) used.add(m[1]);
+  }
+  assert.ok(used.has('install_id') && used.has('device_maker') && used.has('install_creator') && used.has('panel'));
+  resetLedger();
+  const details = Object.fromEntries([...used, 'app_session_id', 'previous_screen'].map((k) => [k, 'x']));
+  const row: Record<string, unknown> = { id: 'k1', distinct: 'anon_k', event: 'screen_viewed', at: t(1), recorded: t(1), tc: 'external', details };
+  const cols = [...FCOLS, 'details'];
+  applyPage({ until: t(1), more: false, columns: { overlay: OCOLS, funnel: cols, links: [] }, overlay: [], funnel: [cols.map((c) => row[c] ?? null)], links: [] });
+  const kept = Object.keys(ledgerView().funnel[0].details!);
+  assert.deepEqual([...used].filter((k) => !kept.includes(k)), []);
+  assert.ok(!kept.includes('app_session_id') && !kept.includes('previous_screen'));
+});
+
+test('with thousands of people the list is cut, the counts are not', () => {
+  resetLedger();
+  const uid = (i: number) => `${i.toString(16).padStart(8, '0')}-1111-4111-8111-111111111111`;
+  const members = Array.from({ length: 5_200 }, (_, i) => ({ id: uid(i + 1), name: `P${i}`, firstOpen: t(-5) }));
+  applyPage({ until: t(1), more: false, columns: { overlay: OCOLS, funnel: FCOLS, links: [] }, overlay: [o(uid(7), 1, 'draft', { panel: 'z' })], funnel: [], links: [] });
+  const v = ledgerView();
+  const data = applyCountFrom(assemble(cfgFull, '2026-09-11', { members, facts: [], overlay: [] }, withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), { posthogAt: null, backendAt: t(1), error: null, ledgerFrom: v.funnelFrom }), COUNT_FROM);
+  const b = computeBoard(data, { audience: 'external', version: 'all' }, NOW);
+  assert.deepEqual([b.users.length, b.usersTotal, Object.values(b.stages).reduce((a, n) => a + n, 0), b.stages.noreply], [5_000, 5_200, 5_200, 1]);
+  assert.equal(b.users[0].id, uid(7)); // seen last, so first in the list
+  assert.ok(JSON.stringify(b).length < 4_000_000);
 });

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import type { Board, Bar, Change, RangeKey } from '../../server/board';
+import type { LucideIcon } from 'lucide-react';
+import type { Board, Bar, Compared, RangeKey } from '../../server/board';
 import { int } from '../format';
 
 export interface PageProps {
@@ -39,11 +40,23 @@ export const Figures = ({ items }: { items: Fig[] }) => (
 /** A goal shows only when there is something to measure. */
 export const Goal = ({ ok, children }: { ok: boolean | null; children: ReactNode }) => (ok === null ? null : <Tag tone={ok ? 'good' : 'fix'}>Goal: {children}</Tag>);
 
-/** Today so far against yesterday up to the same time. */
-export function Versus({ c }: { c: Change }) {
-  if (!c.before) return null;
-  const p = Math.round(((c.now - c.before) / c.before) * 100);
-  return <Tag tone={p < 0 ? 'watch' : 'good'}>{p === 0 ? 'Same as' : `${p < 0 ? '▼' : '▲'} ${Math.abs(p)}% vs`} this time yesterday</Tag>;
+/** Now against before, in plain words. `bad`: more of this is worse. */
+export function Versus({ c, than, bad }: { c: Compared; than: string; bad?: boolean }) {
+  if (c.before === null) return null;
+  const d = c.now - c.before;
+  if (d === 0) return <span className="vs">Same as {than}</span>;
+  return <span className={`vs ${d > 0 !== Boolean(bad) ? 'up' : 'down'}`}>{d > 0 ? '▲' : '▼'} {int(Math.abs(d))} {d > 0 ? 'more' : 'fewer'} than {than}</span>;
+}
+
+/** One big number that opens the page behind it. */
+export function Tile({ icon: Icon, n, label, note, onClick, warn }: { icon: LucideIcon; n: ReactNode; label: string; note?: ReactNode; onClick: () => void; warn?: boolean }) {
+  return (
+    <button type="button" className={`tile ${warn ? 'warn' : ''}`} onClick={onClick}>
+      <span className="tile-top"><span className="ico"><Icon aria-hidden="true" /></span>{label}</span>
+      <b>{n}</b>
+      {note}
+    </button>
+  );
 }
 
 export function Bars({ items, bad, text }: { items: (Bar & { of?: number })[]; bad?: boolean; text?: (b: Bar & { of?: number }) => string }) {
@@ -63,7 +76,7 @@ export function Bars({ items, bad, text }: { items: (Bar & { of?: number })[]; b
 }
 
 export interface Col { label: string; n: number; bad?: number; tip: string; show?: string; allBad?: boolean }
-/** One column per day or hour. The tallest and the newest carry their number; the rest show it on hover or focus. */
+/** One column per day or hour. Up to seven all carry their number; with more, the tallest and the newest do and the rest show it on hover or focus. */
 export function Columns({ items, label }: { items: Col[]; label: string }) {
   const max = Math.max(1e-9, ...items.map((i) => i.n));
   const top = items.findIndex((i) => i.n === max);
@@ -71,7 +84,7 @@ export function Columns({ items, label }: { items: Col[]; label: string }) {
     <div className="cols" role="group" aria-label={label}>
       {items.map((c, i) => (
         <div key={`${c.label}${i}`} tabIndex={0} data-t={c.tip} aria-label={c.tip}>
-          <span aria-hidden="true">{c.n > 0 && (i === items.length - 1 || i === top) ? c.show ?? int(c.n) : ''}</span>
+          <span aria-hidden="true">{c.n > 0 && (items.length <= 7 || i === items.length - 1 || i === top) ? c.show ?? int(c.n) : ''}</span>
           <i className={c.allBad ? 'bad' : ''} style={{ height: `${((c.n - (c.bad ?? 0)) / max) * 76}%` }} />
           {c.bad ? <i className="bad" style={{ height: `${(c.bad / max) * 76}%` }} /> : null}
           <span aria-hidden="true">{c.label.split(/[ :]/)[0]}</span>

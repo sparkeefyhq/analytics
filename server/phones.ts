@@ -39,3 +39,33 @@ export function ourWipedInstalls(rows: Row[], isTeam: (row: Row) => boolean): Se
   }
   return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
 }
+
+type Seen = { install: string; id: string | null; ts: string; event: string; screen: string | null; d: Details };
+const START_OVER_MS = 30 * 60_000;
+
+/**
+ * "Start fresh" on the Found-your-account screen deletes the old account and makes a new one. The old account's rows
+ * go with it, so its install is left with only the screens before sign-in: one person would count twice, once as
+ * someone who never signed in. Returns those older installs: same phone model and Android, opened before the new one.
+ */
+export function startedFresh(rows: Seen[]): Set<string> {
+  const phones = new Map<string, { phone: string | null; id: string | null; from: number; found: number | null; login: boolean; made: number | null }>();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = phones.get(r.install) ?? phones.set(r.install, { phone: null, id: null, from: at, found: null, login: false, made: null }).get(r.install)!;
+    if (typeof r.d.device_model === 'string') p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? '')}`;
+    p.id ??= r.id;
+    p.from = Math.min(p.from, at);
+    if (r.screen === 'FoundAccount') p.found = Math.min(p.found ?? at, at);
+    if (r.screen === 'StartJourney') p.login = true;
+    if (r.event === 'signup_completed') p.made = Math.max(p.made ?? at, at);
+  }
+  const old = new Set<string>();
+  for (const n of phones.values()) {
+    if (!n.id || !n.phone || n.found === null || n.made === null || n.made < n.found || n.made - n.found > START_OVER_MS) continue;
+    // The newest older install that got as far as signing in: one new account replaces one old one.
+    const before = [...phones].filter(([, o]) => !o.id && o.login && o.phone === n.phone && o.from < n.from).sort((a, b) => b[1].from - a[1].from)[0];
+    if (before) old.add(before[0]);
+  }
+  return old;
+}
