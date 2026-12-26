@@ -1266,7 +1266,9 @@ async function doSync(cfg, classes) {
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function fetchBackend(cfg) {
   if (!cfg.backendUrl || !cfg.backendAdminKey) throw new Error("Backend URL/admin key not set");
-  const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2`, {
+  const cut = cfg.countFrom === null ? Number.NaN : Date.parse(cfg.countFrom);
+  const from = Number.isFinite(cut) ? `?from=${encodeURIComponent(new Date(cut - 7 * 864e5).toISOString())}` : "";
+  const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2${from}`, {
     headers: { "x-admin-api-key": cfg.backendAdminKey },
     signal: AbortSignal.timeout(2e4)
   });
@@ -1278,7 +1280,9 @@ async function fetchBackend(cfg) {
     members: members.filter((m) => typeof m.id === "string" && UUID.test(m.id) && Number.isFinite(Date.parse(m.firstOpen))),
     facts: Array.isArray(body.data?.facts) ? body.data.facts : [],
     // Older backends (before PR #357) don't send overlay calls; PostHog drafts are used instead.
-    overlay: Array.isArray(body.data?.overlay) ? body.data.overlay : null
+    overlay: Array.isArray(body.data?.overlay) ? body.data.overlay : null,
+    // Never show cut totals as if they were whole: this goes where a failed backend read is shown.
+    partial: body.data?.truncated?.length ? `only the newest rows loaded: ${body.data.truncated.join(", ")}` : null
   };
 }
 var APP_EVENTS = [
@@ -1594,7 +1598,7 @@ async function refresh(cfg) {
     const [backendResult, ledgerResult] = await Promise.allSettled([fetchBackend(cfg), refreshLedger(cfg)]);
     if (backendResult.status === "fulfilled") {
       state2.backend = { at: now, data: backendResult.value };
-      state2.backendError = null;
+      state2.backendError = backendResult.value.partial;
       changed = true;
     } else {
       if (!state2.backend) throw backendResult.reason;
