@@ -208,9 +208,28 @@ h3 { font-size: 15px; line-height: 1.4; font-weight: 600; }
 .r.hd { border: 0; }
 .r.hd > * { color: var(--soft); font-size: 12px; font-weight: 500; }
 .r.short { grid-template-columns: minmax(90px, 170px) minmax(0, 1fr) 84px; }
+/* A number that opens the list of people behind it */
+button.first { all: unset; box-sizing: border-box; background: #fff; color: var(--ink); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; justify-content: center; gap: 2px; cursor: pointer; }
+button.first:disabled { cursor: default; }
+button.first em, .drops em { font-style: normal; font-size: 13px; font-weight: 600; color: var(--purple); text-decoration: underline; text-underline-offset: 3px; margin-top: 6px; }
+button.first:hover:enabled, .drops > button:hover { box-shadow: 0 0 0 2px var(--purple-3); }
+button.first:focus-visible, .drops > button:focus-visible, .step .drop button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.step .drop button { all: unset; cursor: pointer; }
+.step .drop button:hover small { color: var(--purple); text-decoration: underline; }
+dialog.wide { width: min(860px, calc(100vw - 32px)); }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+.pick button { all: unset; cursor: pointer; font-size: 13px; line-height: 18px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); }
+.pick button[aria-pressed='true'] { background: var(--purple); border-color: var(--purple); color: #fff; font-weight: 600; }
+.pick button:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
+.gone { list-style: none; margin: 0; padding: 0; }
+.gone li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); align-items: start; }
+.gone li.hd { border: 0; padding: 8px 0; font-size: 12px; font-weight: 600; color: var(--soft); }
+.gone small { display: block; font-size: 13px; line-height: 18px; color: var(--soft); font-weight: 400; }
+.gone .sure { font-weight: 600; color: #b9544b; }
+
 /* Setup, screen by screen */
 .drops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.drops > div { background: var(--red-bg); border: 1px solid var(--red-line); border-radius: 12px; padding: 16px 18px; display: grid; gap: 2px; align-content: start; }
+.drops > button { all: unset; box-sizing: border-box; cursor: pointer;  background: var(--red-bg); border: 1px solid var(--red-line); border-radius: 12px; padding: 16px 18px; display: grid; gap: 2px; align-content: start; }
 .drops span { font-size: 12px; font-weight: 600; color: #a5443b; }
 .drops b { font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -0.9px; color: #b9544b; font-variant-numeric: tabular-nums; }
 .drops strong { font-size: 15px; font-weight: 600; }
@@ -355,6 +374,8 @@ dialog .close { float: inline-end; }
   .path .track { grid-column: 1 / -1; grid-row: 2; }
   .prob { grid-template-columns: minmax(0, 1fr); }
   .drops { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .gone li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .gone li.hd { display: none; }
   .step { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 6px; padding: 14px 0; align-items: start; }
   .step .track { grid-row: auto; }
   .step.hd { position: static; display: block; }

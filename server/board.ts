@@ -64,6 +64,18 @@ export interface Overview {
 export interface Joined { label: string; day: number; people: number; app: (number | null)[]; bubble: (number | null)[] }
 export type Stage = 'setup' | 'nobubble' | 'noreply' | 'once' | 'regular';
 
+/** Someone who started setup and gave up: where, and why as far as the app recorded it. */
+export interface Dropped {
+  key: string; id: string | null; name: string | null; phone: string | null; version: string | null;
+  /** When they were last seen. */
+  at: string;
+  screen: string; where: string;
+  /** The furthest screen they saw, when it is not the one they left on. */
+  far: string | null;
+  why: string; sure: boolean;
+  /** How long they were on the screen they left on. null = not measured. */
+  ms: number | null;
+}
 export interface OnboardingBoard {
   started: number;
   finished: number;
@@ -74,6 +86,8 @@ export interface OnboardingBoard {
   screens: { screen: string; name: string; checkpoint: number | null; reached: number; stopped: number; ms: number | null; some: boolean }[];
   phones: { maker: string; reached: number; on: number }[];
   sources: { name: string; installs: number; finished: number }[];
+  /** Everyone counted in `stopped`, newest first, up to DROPPED_MAX. */
+  dropped: Dropped[];
 }
 export interface OverlayBoard {
   taps: number;
@@ -234,9 +248,11 @@ function onboarding(w: World, from: number): OnboardingBoard {
   const row = (s: string) => rows.get(s) ?? rows.set(s, { reached: 0, stopped: 0, ms: [] }).get(s)!;
   // Same rule as Today: someone who uses the bubble is through setup, even if an older app never said it reached Home.
   const tapped = new Set(w.visits.map((v) => v.id));
+  const names = new Map(w.people.map((p) => [p.id, p.name]));
   const done = (i: Install) => i.homeAt !== null || (i.user !== null && tapped.has(i.user));
   let stillGoing = 0;
   let finished = 0;
+  const gone: Install[] = [];
   for (const i of list) {
     for (const s of i.screens) {
       if (s.screen === 'Home') continue;
@@ -247,7 +263,10 @@ function onboarding(w: World, from: number): OnboardingBoard {
       finished += 1;
       row('Home').reached += 1;
     } else if (w.now - i.lastAt < STILL_GOING_MS) stillGoing += 1;
-    else row(i.screens[i.screens.length - 1].screen).stopped += 1;
+    else {
+      row(i.screens[i.screens.length - 1].screen).stopped += 1;
+      gone.push(i);
+    }
   }
   const phones = new Map<string, { reached: number; on: number }>();
   for (const i of list) {
@@ -272,6 +291,15 @@ function onboarding(w: World, from: number): OnboardingBoard {
       .map(([screen, r]) => ({ screen, name: screenName(screen), checkpoint: checkpointOf(screen), reached: r.reached, stopped: r.stopped, ms: quantile(r.ms, 0.5), some: SOME_PEOPLE.has(screen) })),
     phones: [...phones.entries()].map(([maker, p]) => ({ maker, ...p })).sort((a, b) => b.reached - a.reached),
     sources: [...sources.entries()].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.installs - a.installs),
+    dropped: gone.sort((a, b) => b.lastAt - a.lastAt).slice(0, DROPPED_MAX).map((i) => {
+      const last = i.screens[i.screens.length - 1];
+      return {
+        key: i.key, id: i.user, name: i.user ? names.get(i.user) ?? null : null, phone: phoneName(i.maker, i.model), version: i.version,
+        at: new Date(i.lastAt).toISOString(), screen: last.screen, where: screenName(last.screen),
+        far: i.left && i.left.far !== last.screen ? screenName(i.left.far) : null,
+        why: i.left?.why ?? 'Left the app here. No problem was recorded', sure: i.left?.sure ?? false, ms: last.ms > 0 ? last.ms : null,
+      };
+    }),
   };
 }
 
@@ -372,6 +400,7 @@ function pathOf(p0: Install[], { hasTapped, gotReply, hasUsed, useDays }: Sets) 
 }
 
 const NEW_PEOPLE_MAX = 40;
+const DROPPED_MAX = 500;
 /** Some makers already put their name in the model: "Infinix X6873", not "Infinix Infinix X6873". */
 const phoneName = (maker: string | null, model: string | null) =>
   maker && model?.toLowerCase().startsWith(`${maker.toLowerCase()} `) ? model : [maker, model].filter(Boolean).join(' ') || null;

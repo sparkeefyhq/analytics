@@ -78,53 +78,6 @@ async function getSession(request) {
   }
 }
 
-// server/phones.ts
-var PLAY_TEST_MODELS = /* @__PURE__ */ new Set(["oneplus8pro"]);
-var isPlayTestPhone = (d) => typeof d?.device_model === "string" && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
-var isIphone = (d) => d?.platform === "ios";
-var NEAR_MS = 6 * 60 * 6e4;
-function ourWipedInstalls(rows, isTeam) {
-  const phoneOf = (r) => typeof r.d.device_model === "string" ? `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}` : null;
-  const ours = /* @__PURE__ */ new Map();
-  const unnamed = /* @__PURE__ */ new Map();
-  const named = new Set(rows.filter((r) => r.id).map((r) => r.install));
-  for (const r of rows) {
-    const phone = phoneOf(r);
-    if (!phone) continue;
-    const at = Date.parse(r.ts);
-    if (isTeam(r)) (ours.get(phone) ?? ours.set(phone, []).get(phone)).push(at);
-    else if (!named.has(r.install)) {
-      const u = unnamed.get(r.install);
-      if (u) {
-        u.from = Math.min(u.from, at);
-        u.to = Math.max(u.to, at);
-      } else unnamed.set(r.install, { phone, from: at, to: at });
-    }
-  }
-  return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
-}
-var START_OVER_MS = 30 * 6e4;
-function startedFresh(rows) {
-  const phones = /* @__PURE__ */ new Map();
-  for (const r of rows) {
-    const at = Date.parse(r.ts);
-    const p = phones.get(r.install) ?? phones.set(r.install, { phone: null, id: null, from: at, found: null, login: false, made: null }).get(r.install);
-    if (typeof r.d.device_model === "string") p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}`;
-    p.id ??= r.id;
-    p.from = Math.min(p.from, at);
-    if (r.screen === "FoundAccount") p.found = Math.min(p.found ?? at, at);
-    if (r.screen === "StartJourney") p.login = true;
-    if (r.event === "signup_completed") p.made = Math.max(p.made ?? at, at);
-  }
-  const old = /* @__PURE__ */ new Set();
-  for (const n of phones.values()) {
-    if (!n.id || !n.phone || n.found === null || n.made === null || n.made < n.found || n.made - n.found > START_OVER_MS) continue;
-    const before = [...phones].filter(([, o]) => !o.id && o.login && o.phone === n.phone && o.from < n.from).sort((a, b) => b[1].from - a[1].from)[0];
-    if (before) old.add(before[0]);
-  }
-  return old;
-}
-
 // server/screens.ts
 var SETUP = [
   ["IntroVideo", 1, "Intro video"],
@@ -222,6 +175,91 @@ function sourceName(d) {
   return source ? capital(words(source)) : "Not known";
 }
 
+// server/dropoff.ts
+var times = (n) => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
+var LOGIN = /* @__PURE__ */ new Set(["StartJourney", "PhoneLogin", "Otp"]);
+function whyLeft(events, seen, last) {
+  const far = seen[seen.length - 1] ?? last;
+  const back = far !== last ? `Went back from \u201C${screenName(far)}\u201D and left` : null;
+  const near = (screens) => screens.has(far) || screens.has(last);
+  const latest = (names) => events.reduce((a, e) => names.includes(e.event) ? e.event : a, null);
+  const signedIn = events.some((e) => e.event === "login_completed" || e.event === "signup_completed");
+  if (near(LOGIN) && !signedIn) {
+    const failed = events.filter((e) => e.event === "auth_failed").map((e) => String(e.d.error_category ?? e.d.reason ?? "unknown")).filter((r) => r !== "cancelled");
+    const wrong = failed.filter((r) => r === "wrong_code").length;
+    if (failed.length > 0) {
+      const kind = failed[failed.length - 1];
+      return {
+        far,
+        sure: true,
+        why: wrong > 0 && wrong === failed.length ? `Typed a wrong login code ${times(wrong)}` : kind === "otp_send_failed" ? "The login code could not be sent" : kind === "network" ? "Login failed: no internet" : `Login failed ${times(failed.length)}${wrong > 0 ? `, ${times(wrong)} with a wrong code` : ""}`
+      };
+    }
+    const asked = events.filter((e) => e.event === "signup_started").pop();
+    if (last === "Otp") return { far, sure: true, why: "Asked for a login code, never finished typing it" };
+    if (asked?.screen === "StartJourney") return { far, sure: true, why: "Opened Google sign-in, didn\u2019t finish it" };
+    if (far === "PhoneLogin") return { far, sure: true, why: "Got to the phone number screen, never asked for a code" };
+    if (far === "StartJourney" && !back) return { far, sure: true, why: "Saw the login choices, didn\u2019t pick one" };
+  }
+  if (near(/* @__PURE__ */ new Set(["Permissions"])) && !events.some((e) => e.event === "accessibility_permission_granted")) {
+    const end = latest(["accessibility_consent_declined", "accessibility_permission_not_granted", "accessibility_settings_opened", "accessibility_permission_cta_clicked"]);
+    return {
+      far,
+      sure: true,
+      why: end === "accessibility_consent_declined" ? "Said no to turning on accessibility" : end === "accessibility_permission_not_granted" ? "Opened Android settings, but didn\u2019t turn accessibility on" : end === "accessibility_settings_opened" ? "Opened Android settings and never came back" : end ? "Tapped Enable, but didn\u2019t go on" : "Never tapped Enable for accessibility"
+    };
+  }
+  if (back) return { far, sure: true, why: back };
+  return { far, sure: false, why: "Left the app here. No problem was recorded" };
+}
+
+// server/phones.ts
+var PLAY_TEST_MODELS = /* @__PURE__ */ new Set(["oneplus8pro"]);
+var isPlayTestPhone = (d) => typeof d?.device_model === "string" && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
+var isIphone = (d) => d?.platform === "ios";
+var NEAR_MS = 6 * 60 * 6e4;
+function ourWipedInstalls(rows, isTeam) {
+  const phoneOf = (r) => typeof r.d.device_model === "string" ? `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}` : null;
+  const ours = /* @__PURE__ */ new Map();
+  const unnamed = /* @__PURE__ */ new Map();
+  const named = new Set(rows.filter((r) => r.id).map((r) => r.install));
+  for (const r of rows) {
+    const phone = phoneOf(r);
+    if (!phone) continue;
+    const at = Date.parse(r.ts);
+    if (isTeam(r)) (ours.get(phone) ?? ours.set(phone, []).get(phone)).push(at);
+    else if (!named.has(r.install)) {
+      const u = unnamed.get(r.install);
+      if (u) {
+        u.from = Math.min(u.from, at);
+        u.to = Math.max(u.to, at);
+      } else unnamed.set(r.install, { phone, from: at, to: at });
+    }
+  }
+  return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
+}
+var START_OVER_MS = 30 * 6e4;
+function startedFresh(rows) {
+  const phones = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = phones.get(r.install) ?? phones.set(r.install, { phone: null, id: null, from: at, found: null, login: false, made: null }).get(r.install);
+    if (typeof r.d.device_model === "string") p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}`;
+    p.id ??= r.id;
+    p.from = Math.min(p.from, at);
+    if (r.screen === "FoundAccount") p.found = Math.min(p.found ?? at, at);
+    if (r.screen === "StartJourney") p.login = true;
+    if (r.event === "signup_completed") p.made = Math.max(p.made ?? at, at);
+  }
+  const old = /* @__PURE__ */ new Set();
+  for (const n of phones.values()) {
+    if (!n.id || !n.phone || n.found === null || n.made === null || n.made < n.found || n.made - n.found > START_OVER_MS) continue;
+    const before = [...phones].filter(([, o]) => !o.id && o.login && o.phone === n.phone && o.from < n.from).sort((a, b) => b[1].from - a[1].from)[0];
+    if (before) old.add(before[0]);
+  }
+  return old;
+}
+
 // server/installs.ts
 var t = (iso) => Date.parse(iso);
 var byTime = (a, b) => a.ts.length === 24 && b.ts.length === 24 && a.ts.endsWith("Z") && b.ts.endsWith("Z") ? a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0 : t(a.ts) - t(b.ts);
@@ -289,7 +327,8 @@ function describe(key2, user, person, at, events) {
     maker: maker ? makerName(maker) : null,
     model: label("device_model")?.replaceAll("_", " ") ?? null,
     source: source ? sourceName(source.d) : null,
-    accessibility: events.some(isGrant)
+    accessibility: events.some(isGrant),
+    left: homeAt === null && last ? whyLeft(events, [...screens.keys()], last) : null
   };
 }
 
@@ -602,9 +641,11 @@ function onboarding(w, from) {
   const rows = /* @__PURE__ */ new Map();
   const row = (s) => rows.get(s) ?? rows.set(s, { reached: 0, stopped: 0, ms: [] }).get(s);
   const tapped = new Set(w.visits.map((v) => v.id));
+  const names = new Map(w.people.map((p) => [p.id, p.name]));
   const done = (i) => i.homeAt !== null || i.user !== null && tapped.has(i.user);
   let stillGoing = 0;
   let finished = 0;
+  const gone = [];
   for (const i of list2) {
     for (const s of i.screens) {
       if (s.screen === "Home") continue;
@@ -615,7 +656,10 @@ function onboarding(w, from) {
       finished += 1;
       row("Home").reached += 1;
     } else if (w.now - i.lastAt < STILL_GOING_MS) stillGoing += 1;
-    else row(i.screens[i.screens.length - 1].screen).stopped += 1;
+    else {
+      row(i.screens[i.screens.length - 1].screen).stopped += 1;
+      gone.push(i);
+    }
   }
   const phones = /* @__PURE__ */ new Map();
   for (const i of list2) {
@@ -639,7 +683,24 @@ function onboarding(w, from) {
     older: list2.filter((i) => !i.timed).length,
     screens: [...rows.entries()].sort((a, b) => setupOrder(a[0]) - setupOrder(b[0]) || b[1].reached - a[1].reached).map(([screen, r]) => ({ screen, name: screenName(screen), checkpoint: checkpointOf(screen), reached: r.reached, stopped: r.stopped, ms: quantile(r.ms, 0.5), some: SOME_PEOPLE.has(screen) })),
     phones: [...phones.entries()].map(([maker, p]) => ({ maker, ...p })).sort((a, b) => b.reached - a.reached),
-    sources: [...sources.entries()].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.installs - a.installs)
+    sources: [...sources.entries()].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.installs - a.installs),
+    dropped: gone.sort((a, b) => b.lastAt - a.lastAt).slice(0, DROPPED_MAX).map((i) => {
+      const last = i.screens[i.screens.length - 1];
+      return {
+        key: i.key,
+        id: i.user,
+        name: i.user ? names.get(i.user) ?? null : null,
+        phone: phoneName(i.maker, i.model),
+        version: i.version,
+        at: new Date(i.lastAt).toISOString(),
+        screen: last.screen,
+        where: screenName(last.screen),
+        far: i.left && i.left.far !== last.screen ? screenName(i.left.far) : null,
+        why: i.left?.why ?? "Left the app here. No problem was recorded",
+        sure: i.left?.sure ?? false,
+        ms: last.ms > 0 ? last.ms : null
+      };
+    })
   };
 }
 var waits = (visits) => visits.map((v) => v.waitMs).filter((n) => n !== null);
@@ -735,6 +796,7 @@ function pathOf(p0, { hasTapped, gotReply, hasUsed, useDays }) {
   return [["installed", "Installed", p0], ["signed", "Signed in", p1], ["setup", "Finished setup", p2], ["tapped", "Tapped the bubble", p3], ["reply", "Got a reply", p4], ["used", "Used a reply", p5], ["again", "Used it again another day", p6]].map(([key2, label, l]) => ({ key: key2, label, n: l.length }));
 }
 var NEW_PEOPLE_MAX = 40;
+var DROPPED_MAX = 500;
 var phoneName = (maker, model) => maker && model?.toLowerCase().startsWith(`${maker.toLowerCase()} `) ? model : [maker, model].filter(Boolean).join(" ") || null;
 function eachOf(visits, before) {
   const people = [...groupBy(visits, (v) => v.id).values()].map((mine) => ({ taps: mine.length, days: new Set(mine.map((v) => istDay(v.start))).size }));
@@ -794,7 +856,7 @@ function overviews(w, sets, moments) {
   const one = (from, to, bFrom, bTo, step = DAY2) => {
     const known = bFrom >= started;
     const within = (at, a, b) => at >= a && at < b;
-    const count = (times) => ({ now: times.filter((at) => within(at, from, to)).length, before: known ? times.filter((at) => within(at, bFrom, bTo)).length : null });
+    const count = (times2) => ({ now: times2.filter((at) => within(at, from, to)).length, before: known ? times2.filter((at) => within(at, bFrom, bTo)).length : null });
     const who = (a, b) => uniq(moments.filter((m) => within(m.at, a, b)), (m) => m.id);
     const visits = w.visits.filter((v) => within(v.start, from, to));
     const fresh = w.installs.filter((i) => within(i.at, from, to));

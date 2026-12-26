@@ -5,6 +5,7 @@
  * first open, and someone who already had an account is reinstalling: neither is a new install.
  * An account whose phone we could not see (blocked or older app) still counts, from the day it was made.
  */
+import { whyLeft, type Left } from './dropoff';
 import { startedFresh } from './phones';
 import { isSetupScreen, makerName, sourceName } from './screens';
 import type { Dataset, PhoneEvent } from './types';
@@ -33,6 +34,8 @@ export interface Install {
   model: string | null;
   source: string | null;
   accessibility: boolean;
+  /** How far they got and why they left, for someone who never reached Home. */
+  left: Left | null;
 }
 
 const isGrant = (e: PhoneEvent) =>
@@ -101,5 +104,6 @@ function describe(key: string, user: string | null, person: Dataset['people'][nu
     model: label('device_model')?.replaceAll('_', ' ') ?? null,
     source: source ? sourceName(source.d) : null,
     accessibility: events.some(isGrant),
+    left: homeAt === null && last ? whyLeft(events, [...screens.keys()], last) : null,
   };
 }

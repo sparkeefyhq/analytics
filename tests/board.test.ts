@@ -158,6 +158,10 @@ test('Onboarding: reached, stopped and time per screen; someone still on a scree
   assert.deepEqual(o.phones, [{ maker: 'Samsung', reached: 2, on: 1 }, { maker: 'Vivo', reached: 2, on: 0 }, { maker: 'Xiaomi', reached: 1, on: 0 }]);
   assert.deepEqual(o.sources, [{ name: 'Not known', installs: 4, finished: 1 }, { name: 'Creator: link a', installs: 1, finished: 1 }]);
   assert.equal(board().onboarding.day.started, 3);
+  assert.deepEqual(o.dropped.map((p) => [p.name, p.id, p.phone, p.where, p.far, p.why, p.ms]), [
+    ['Chi', CHI, 'Samsung', 'Turn on notifications', null, 'Left the app here. No problem was recorded', null],
+    [null, null, 'Vivo', 'Turn on accessibility', null, 'Never tapped Enable for accessibility', null],
+  ]);
 });
 
 test('Overlay: every tap ends one way, so the numbers add up', () => {
