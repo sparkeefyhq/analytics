@@ -145,6 +145,7 @@ test(`late, doubled and shuffled events never change a number (${WORLDS} made-up
       const steps = stepsOf(o);
       steps.reduce((before, x) => { assert.ok(x.left <= before, `launch ${seed}: still in setup went up at ${x.screen}`); return x.left; }, o.started);
       assert.equal(o.started - (steps[steps.length - 1]?.lost ?? 0), o.finished + o.stillGoing, `launch ${seed}: setup adds up`);
+      for (const s of o.screens) assert.equal(o.dropped.filter((p) => p.screen === s.screen).length, s.stopped, `launch ${seed}: the list of people who left at ${s.screen}`);
     }
     // How much each person uses it, from what was made up. A made-up launch is shorter than a week.
     const people = [...w.each].filter(([user, mine]) => user !== uid(1) && user !== uid(2) && mine.taps > 0).map(([, mine]) => mine);

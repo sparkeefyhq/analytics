@@ -1,5 +1,6 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { CHECKPOINTS } from '../../server/screens';
+import { DroppedDialog } from '../components/dropped';
 import { Bars, Empty, Head, type PageProps } from '../components/parts';
 import { howLong, int, plural, share } from '../format';
 import { biggest, dropOf, stepsOf } from '../steps';
@@ -9,6 +10,8 @@ export function OnboardingPage(props: PageProps) {
   const steps = stepsOf(d);
   const drops = biggest(d.screens);
   const lost = d.screens.reduce((n, s) => n + s.stopped, 0);
+  /** The open list: everyone who dropped off ('' ), or the people of one screen. */
+  const [list, setList] = useState<string | null>(null);
   const part = (n: number) => `${d.started ? (n / d.started) * 100 : 0}%`;
   const phones = d.phones.length > 6 ? [...d.phones.slice(0, 5), d.phones.slice(5).reduce((a, p) => ({ maker: 'Others', reached: a.reached + p.reached, on: a.on + p.on }), { maker: 'Others', reached: 0, on: 0 })] : d.phones;
   const known = d.sources.filter((s) => s.name !== 'Not known');
@@ -17,11 +20,12 @@ export function OnboardingPage(props: PageProps) {
       <Head title="Onboarding" page={props}>Every screen in order: how many people went on, how many dropped, and how long they took.</Head>
       <section className="key" aria-label="Total drop-off">
         <div className="key-grid four">
-          <div className="first loss">
+          <button type="button" className="first loss" disabled={lost === 0} onClick={() => setList('')}>
             <b>{dropOf(lost, d.started).dropped}</b>
             <span>total drop-off</span>
             <small>{d.started === 0 ? 'Nobody has started setup yet' : `${int(lost)} of ${plural(d.started, 'person', 'people')} who started setup gave up`}</small>
-          </div>
+            {lost > 0 && <em>See who and why</em>}
+          </button>
           <div><b>{int(d.started)}</b><span>started setup</span></div>
           <div><b>{int(d.finished)}</b><span>finished setup ({share(d.finished, d.started)})</span></div>
           <div><b>{howLong(d.usualMs)}</b><span>usual time to finish</span></div>
@@ -42,12 +46,13 @@ export function OnboardingPage(props: PageProps) {
             {drops.length > 0 && (
               <div className="drops">
                 {drops.map((s, i) => (
-                  <div key={s.screen}>
+                  <button type="button" key={s.screen} onClick={() => setList(s.screen)}>
                     <span>{['Most people lost', 'Second most', 'Third most'][i]}</span>
                     <b>{dropOf(s.stopped, s.reached).dropped}</b>
                     <strong>{s.name}</strong>
                     <small>{int(s.stopped)} of {plural(s.reached, 'person', 'people')} stopped here</small>
-                  </div>
+                    <em>See who and why</em>
+                  </button>
                 ))}
               </div>
             )}
@@ -67,7 +72,7 @@ export function OnboardingPage(props: PageProps) {
                       <span className="track" aria-hidden="true"><i className="in" style={{ width: part(s.left) }} />{!s.end && s.stopped > 0 && <i className="out" style={{ width: part(s.stopped) }} />}</span>
                       <span data-l="Reached">{int(s.reached)}</span>
                       <span data-l="Went on">{s.end ? 'Finished' : wentOn}</span>
-                      <span data-l="Dropped" className={`drop ${!s.end && s.stopped > 0 ? 'some' : ''}`}>{s.end ? '–' : <><b>{dropped}</b>{s.stopped > 0 && <small>{plural(s.stopped, 'person', 'people')}</small>}</>}</span>
+                      <span data-l="Dropped" className={`drop ${!s.end && s.stopped > 0 ? 'some' : ''}`}>{s.end ? '–' : s.stopped === 0 ? <b>{dropped}</b> : <button type="button" aria-label={`${dropped} dropped at ${s.name}. See who and why`} onClick={() => setList(s.screen)}><b>{dropped}</b><small>{plural(s.stopped, 'person', 'people')}</small></button>}</span>
                       <span data-l="Time">{howLong(s.ms)}</span>
                       <span data-l="Total drop-off" className="total"><b>{dropOf(s.lost, d.started).dropped}</b><small>{int(s.left)} of {int(d.started)} {s.end ? 'finished' : 'left'}</small></span>
                     </div>
@@ -79,6 +84,7 @@ export function OnboardingPage(props: PageProps) {
           </>
         )}
       </section>
+      {list !== null && <DroppedDialog d={d} screen={list} setScreen={setList} openUser={props.openUser} onClose={() => setList(null)} />}
       <div className="two">
         <section className="card">
           <h2>Accessibility turned on, by phone</h2>
