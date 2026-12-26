@@ -130,9 +130,34 @@ h3 { font-size: 15px; line-height: 1.4; font-weight: 600; }
 /* Today at a glance */
 .page .lead { font-size: 16px; line-height: 24px; color: var(--soft); max-width: 60ch; }
 .lead b { color: var(--ink); font-weight: 600; }
+/* The numbers that matter most: how much each person uses it */
+.key { background: var(--purple); color: #fff; border-radius: 20px; padding: 24px; display: grid; gap: 18px; }
+.key-top { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: start; }
+.key-top p { margin-top: 4px; font-size: 14px; line-height: 20px; max-width: 72ch; }
+.key-top button { border: 1px solid #ffffff80; background: none; border-radius: 8px; padding: 6px 14px; min-height: 36px; font-size: 13px; font-weight: 600; }
+.key-top button:hover { background: #ffffff1f; }
+.key :focus-visible { outline-color: #fff; }
+.key-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)); gap: 12px; }
+.key-grid > div { background: #0000001f; border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.key-grid .first { background: #fff; color: var(--ink); }
+.key-grid.long .first { grid-row: span 2; }
+.key-grid b { font-size: 34px; line-height: 40px; font-weight: 700; letter-spacing: -0.9px; font-variant-numeric: tabular-nums; }
+.key-grid .first b { font-size: 64px; line-height: 68px; letter-spacing: -2.4px; color: var(--purple); }
+.key-grid span { font-size: 14px; line-height: 19px; }
+.key-grid .first span { font-size: 16px; line-height: 22px; font-weight: 600; }
+.key-grid small { font-size: 13px; line-height: 18px; color: var(--soft); }
+
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; text-align: start; display: flex; flex-direction: column; gap: 6px; }
 .tile:hover { border-color: var(--purple-3); }
+.tile.main-one { background: var(--purple-bg); border-color: var(--purple-3); }
+.tile.main-one:hover { border-color: var(--purple); }
+.tile.main-one .tile-top { color: var(--ink); font-weight: 600; }
+.tile.main-one .ico { background: var(--purple); color: #fff; }
+.tile.main-one b { color: #6a35ac; }
+.tile.main-one .vs { color: #5c5262; }
+.tile.main-one .vs.up { color: #1c6b4f; }
+.tile.main-one .vs.down { color: #a5443b; }
 .tile-top { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; color: var(--soft); }
 .ico { width: 32px; height: 32px; flex: none; border-radius: 10px; background: var(--purple-bg); color: var(--purple); display: grid; place-items: center; }
 .ico svg { width: 17px; height: 17px; }
@@ -194,6 +219,7 @@ h3 { font-size: 15px; line-height: 1.4; font-weight: 600; }
 .cols i { display: block; background: var(--purple); border-radius: 4px 4px 0 0; }
 .cols i.bad { background: var(--red); }
 .cols i + i.bad { border-radius: 0; }
+.cols > div > span { white-space: nowrap; }
 .cols > div::before { content: attr(data-t); position: absolute; bottom: 100%; left: 50%; translate: -50% 14px; background: var(--ink); color: #fff; padding: 5px 9px; border-radius: 6px; white-space: nowrap; z-index: 2; visibility: hidden; }
 .cols > div:hover::before, .cols > div:focus::before { visibility: visible; }
 .cols > div:nth-last-child(-n + 3)::before { left: auto; right: 0; translate: 0 14px; }
@@ -277,6 +303,12 @@ dialog .close { float: inline-end; }
 @media (max-width: 1180px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .tiles { gap: 10px; }
+  .key { padding: 18px; border-radius: 16px; }
+  .key-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .key-grid .first, .key-grid.long .first { grid-column: 1 / -1; grid-row: auto; }
+  .key-grid > div { padding: 14px; }
+  .head .seg { width: 100%; }
+  .head .seg button { flex: 1; padding-inline: 4px; }
   .tile { padding: 14px; }
   .returns { grid-template-columns: minmax(0, 1fr); }
   .filters, .filters > div, .filters .seg { width: 100%; }

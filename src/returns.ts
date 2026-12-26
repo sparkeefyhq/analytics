@@ -20,6 +20,12 @@ export function rate(joined: Joined[], today: number, kind: Kind, k: number): Ra
   return { n, d };
 }
 
+/** Day k over everyone whose day k fell between `from` and `to` (India days, both included). */
+export function rateBetween(joined: Joined[], from: number, to: number, kind: Kind, k: number): Rate {
+  const list = joined.filter((j) => j.day + k >= from && j.day + k <= to);
+  return { n: list.reduce((a, j) => a + (j[kind][k - 1] ?? 0), 0), d: list.reduce((a, j) => a + j.people, 0) };
+}
+
 /** The India day (number) on which day k first has a finished answer: the day after the first joiners' day k. null = nobody joined. */
 export const readyOn = (joined: Joined[], k: number) => (joined.length ? joined[0].day + k + 1 : null);
 

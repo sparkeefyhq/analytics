@@ -143,8 +143,9 @@ test(`late, doubled and shuffled events never change a number (${WORLDS} made-up
     const people = [...w.each].filter(([user, mine]) => user !== uid(1) && user !== uid(2) && mine.taps > 0).map(([, mine]) => mine);
     const taps = people.map((p) => p.taps).sort((a, b) => a - b);
     const all = taps.reduce((a, b) => a + b, 0);
-    const middle = taps.length ? (taps[(taps.length - 1) >> 1] + taps[taps.length >> 1]) / 2 : null;
-    assert.deepEqual(board.today.overview.week.each, { people: taps.length, taps: taps.length ? all / taps.length : null, middle, used: taps.length ? people.reduce((a, p) => a + p.used, 0) / taps.length : null, top: taps[taps.length - 1] ?? 0 }, `launch ${seed}: use per person`);
+const e = board.today.overview.week.each;
+    assert.deepEqual([e.people, e.times, e.top, e.usedBy], [taps.length, taps.length ? all / taps.length : null, taps[taps.length - 1] ?? 0, people.filter((p) => p.used > 0).length], `launch ${seed}: use per person`);
+    assert.ok(taps.length === 0 || Math.abs(e.usedPerDay! * e.people * e.days! - people.reduce((a, p) => a + p.used, 0)) < 1e-6, `launch ${seed}: replies used a day`);
 
     // Retention, worked out here from what was sent: who used Keefie on which India day.
     const istDay = (at: unknown) => Math.floor((Date.parse(String(at)) + 5.5 * 3_600_000) / 86_400_000);
@@ -203,6 +204,7 @@ test(`day 1, day 7 and day 30 are right for every filter (${WORLDS} made-up laun
     const first = Math.floor((START + 5.5 * 3_600_000) / DAY);
     const sent: Sent[] = [];
     const members: { id: string; name: string; firstOpen: string }[] = [];
+    const taps: { user: string; at: number; used: boolean }[] = [];
     const lives: { join: number; app: Set<number>; bubble: Set<number> }[] = [];
     let n = 0;
     const people = 5 + Math.floor(r() * 25);
@@ -222,7 +224,15 @@ test(`day 1, day 7 and day 30 are right for every filter (${WORLDS} made-up laun
         if (at > now) continue;
         const base = { user, at: iso(at), recorded: iso(at), tc: 'external', app: 'com.whatsapp' };
         if (r() < 0.5) {
-          sent.push({ kind: 'overlay', row: { ...base, id: `o${++n}`, action: 'draft', status: 'ok', latency: 1_200, panel: `p${n}` } });
+          const tap = (when: number) => {
+            const row = { ...base, at: iso(when), recorded: iso(when), panel: `p${++n}` };
+            const used = r() < 0.4;
+            sent.push({ kind: 'overlay', row: { ...row, id: `o${n}`, action: 'draft', status: 'ok', latency: 1_200 } });
+            if (used) sent.push({ kind: 'overlay', row: { ...row, id: `u${n}`, action: 'copied' } });
+            if (!team) taps.push({ user, at: when, used });
+          };
+          tap(at);
+          for (let more = Math.floor(r() * 4); more > 0; more -= 1) { const when = clock(day); if (when <= now) tap(when); }
           life.bubble.add(day);
         } else sent.push({ kind: 'funnel', row: { ...base, id: `f${++n}`, distinct: user, event: 'app_open', appVersion: '1.3.7', details: { install_id: `i${p}` } } });
         life.app.add(day);
@@ -235,7 +245,29 @@ test(`day 1, day 7 and day 30 are right for every filter (${WORLDS} made-up laun
     const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([uid(1)]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START) } as unknown as Parameters<typeof assemble>[0];
     const sources = { posthogAt: null, backendAt: iso(now), error: null, ledgerFrom: v.funnelFrom, newestAt: iso(now) } as unknown as Parameters<typeof assemble>[4];
     const data = applyCountFrom(assemble(cfg, '2026-09-11', { members, facts: [], overlay: [] } as unknown as Parameters<typeof assemble>[2], withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), sources), iso(START));
-    const { joined, today: shownToday } = computeBoard(data, { audience: 'external', version: 'all' }, now).retention;
+    const whole = computeBoard(data, { audience: 'external', version: 'all' }, now);
+    const { joined, today: shownToday } = whole.retention;
+
+    // The four buttons on Today, each from the made-up taps alone.
+    const dayOf = (at: number) => Math.floor((at + 5.5 * 3_600_000) / DAY);
+    for (const [period, from, to] of [['day', today, today], ['yesterday', today - 1, today - 1], ['week', today - 6, today], ['month', today - 29, today]] as const) {
+      const mine = taps.filter((x) => dayOf(x.at) >= from && dayOf(x.at) <= to);
+      const byUser = new Map<string, { n: number; days: Set<number> }>();
+      for (const x of mine) { const p = byUser.get(x.user) ?? byUser.set(x.user, { n: 0, days: new Set() }).get(x.user)!; p.n += 1; p.days.add(dayOf(x.at)); }
+      const each = [...byUser.values()];
+      const personDays = each.reduce((a, p) => a + p.days.size, 0);
+      const rates = each.map((p) => p.n / p.days.size).sort((a, b) => a - b);
+      const o = whole.today.overview[period];
+      const say = `launch ${seed}: ${period}`;
+      const near = (a: number | null, b: number | null) => assert.ok(a === b || (a !== null && b !== null && Math.abs(a - b) < 1e-9), `${say}: ${a} is not ${b}`);
+      assert.deepEqual([o.taps.now, o.used.now, o.each.people, o.each.usedBy, o.each.top], [mine.length, mine.filter((x) => x.used).length, each.length, new Set(mine.filter((x) => x.used).map((x) => x.user)).size, Math.max(0, ...each.map((p) => p.n))], say);
+      near(o.each.perDay.now, personDays ? mine.length / personDays : null);
+      near(o.each.middle, rates.length ? (rates[(rates.length - 1) >> 1] + rates[rates.length >> 1]) / 2 : null);
+      near(o.each.times, each.length ? mine.length / each.length : null);
+      near(o.each.days, each.length ? personDays / each.length : null);
+      assert.deepEqual([o.chart.reduce((a, x) => a + x.taps, 0), o.chart.reduce((a, x) => a + x.installs, 0)], [o.taps.now, o.installs.now], `${say}: the bars add up`);
+      assert.equal(o.installs.now, lives.filter((l) => l.join >= from && l.join <= to).length, `${say}: who joined`);
+    }
     assert.equal(shownToday, today, `launch ${seed}`);
     for (const kind of ['app', 'bubble'] as const) {
       for (let k = 1; k <= 30; k += 1) {

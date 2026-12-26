@@ -25,11 +25,26 @@ export const dayLabel = (day: number) => new Date(dayStart(day) + IST).toLocaleD
 
 export type RangeKey = 'all' | 'day';
 export interface Bar { label: string; n: number }
-export type Period = 'day' | 'yesterday' | 'week';
+export type Period = 'day' | 'yesterday' | 'week' | 'month';
 /** `before` is null when counting had not started for all of the time it would be compared with. */
 export interface Compared { now: number; before: number | null }
 export interface NewPerson { key: string; id: string | null; name: string | null; phone: string | null; at: string; where: string; tone: 'good' | 'plain' | 'bad' }
 /** Everything that happened in one period, for the Today page. */
+export interface Each {
+  people: number;
+  /** Times a day, on the days someone used it: taps / (person, day) pairs. */
+  perDay: { now: number | null; before: number | null };
+  /** The same for the person in the middle, so one heavy user can't pull it up. */
+  middle: number | null;
+  usedPerDay: number | null;
+  /** Over the whole period. */
+  times: number | null;
+  days: number | null;
+  /** Taps of the busiest person. */
+  top: number;
+  /** People who used at least one reply. */
+  usedBy: number;
+}
 export interface Overview {
   installs: Compared; accounts: Compared; setup: Compared; active: Compared; taps: Compared; used: Compared; chats: Compared; failed: Compared;
   /** Of the failed taps, how many were stopped by the usage limit: nothing broke. */
@@ -39,8 +54,11 @@ export interface Overview {
   /** Everyone who installed in the period, and how far each one is by now. */
   path: { key: string; label: string; n: number }[];
   newPeople: NewPerson[];
-  /** Of the people who tapped the bubble in the period: times each, times for the middle person, replies used each, and the busiest person's taps. */
-  each: { people: number; taps: number | null; middle: number | null; used: number | null; top: number };
+  /** How much the people who tapped the bubble in the period use it. */
+  each: Each;
+  /** Hour by hour for one day, day by day for more. */
+  chart: { label: string; installs: number; taps: number; failed: number }[];
+
 }
 /** One joining day: how many of them were active k days later. null = that day has not come yet. */
 export interface Joined { label: string; day: number; people: number; app: (number | null)[]; bubble: (number | null)[] }
@@ -358,6 +376,20 @@ const NEW_PEOPLE_MAX = 40;
 const phoneName = (maker: string | null, model: string | null) =>
   maker && model?.toLowerCase().startsWith(`${maker.toLowerCase()} `) ? model : [maker, model].filter(Boolean).join(' ') || null;
 
+/** How much each person uses the bubble, over the taps of one period. */
+function eachOf(visits: Visit[], before: Visit[] | null): Each {
+  const people = [...groupBy(visits, (v) => v.id).values()].map((mine) => ({ taps: mine.length, days: new Set(mine.map((v) => istDay(v.start))).size }));
+  const days = people.reduce((a, p) => a + p.days, 0);
+  const used = visits.filter((v) => v.used);
+  return {
+    people: people.length,
+    perDay: { now: avg(visits.length, days), before: before && avg(before.length, uniq(before, (v) => `${v.id}|${istDay(v.start)}`)) },
+    middle: quantile(people.map((p) => p.taps / p.days), 0.5), usedPerDay: avg(used.length, days),
+    times: avg(visits.length, people.length), days: avg(days, people.length),
+    top: people.reduce((a, p) => Math.max(a, p.taps), 0), usedBy: uniq(used, (v) => v.id),
+  };
+}
+
 function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]): Record<Period, Overview> {
   const day = dayStart(w.today);
   const started = w.data.countFrom ? t(w.data.countFrom) : -Infinity;
@@ -377,16 +409,24 @@ function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]):
     if (!last) return { where: i.user ? 'Signed in' : 'Opened the app', tone: 'plain' };
     return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at “${screenName(last.screen)}”`, tone: 'plain' } : { where: `Stopped at “${screenName(last.screen)}”`, tone: 'bad' };
   };
-  const one = (from: number, to: number, bFrom: number, bTo: number): Overview => {
+  /** One bar per hour of a day, or per day; nothing after now, nothing before counting started. */
+  const chartOf = (from: number, to: number, step: number, visits: Visit[], fresh: Install[]) => {
+    const first = step === DAY && Number.isFinite(started) ? Math.max(from, dayStart(istDay(started))) : from;
+    const bars = Array.from({ length: Math.max(0, Math.ceil((to - first) / step)) }, (_, i) => ({
+      label: step === DAY ? dayLabel(istDay(first + i * step)) : `${i}:00`, installs: 0, taps: 0, failed: 0,
+    }));
+    const bar = (at: number) => bars[Math.floor((at - first) / step)];
+    for (const i of fresh) { const b = bar(i.at); if (b) b.installs += 1; }
+    for (const v of visits) { const b = bar(v.start); if (b) { b.taps += 1; if (v.result === 'failed') b.failed += 1; } }
+    return bars;
+  };
+  const one = (from: number, to: number, bFrom: number, bTo: number, step = DAY): Overview => {
     const known = bFrom >= started;
     const within = (at: number, a: number, b: number) => at >= a && at < b;
     const count = (times: number[]): Compared => ({ now: times.filter((at) => within(at, from, to)).length, before: known ? times.filter((at) => within(at, bFrom, bTo)).length : null });
     const who = (a: number, b: number) => uniq(moments.filter((m) => within(m.at, a, b)), (m) => m.id);
     const visits = w.visits.filter((v) => within(v.start, from, to));
     const fresh = w.installs.filter((i) => within(i.at, from, to));
-    const times = new Map<string, number>();
-    for (const v of visits) times.set(v.id, (times.get(v.id) ?? 0) + 1);
-    const per = [...times.values()];
     return {
       installs: count(w.installs.map((i) => i.at)), accounts: count(joins), setup: count(finished),
       active: { now: who(from, to), before: known ? who(bFrom, bTo) : null },
@@ -395,7 +435,8 @@ function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]):
       limited: visits.filter((v) => v.result === 'failed' && v.reason === 'limit').length,
       p50: quantile(waits(visits), 0.5),
       path: pathOf(fresh, sets),
-      each: { people: per.length, taps: avg(visits.length, per.length), middle: quantile(per, 0.5), used: avg(visits.filter((v) => v.used).length, per.length), top: Math.max(0, ...per) },
+      each: eachOf(visits, known ? w.visits.filter((v) => within(v.start, bFrom, bTo)) : null),
+      chart: chartOf(from, to, step, visits, fresh),
       newPeople: [...fresh].sort((a, b) => b.at - a.at).slice(0, NEW_PEOPLE_MAX).map((i) => ({
         key: i.key, id: i.user, name: i.user ? names.get(i.user) ?? null : null, phone: phoneName(i.maker, i.model), at: new Date(i.at).toISOString(), ...where(i),
       })),
@@ -404,9 +445,10 @@ function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]):
   const end = w.now + 1;
   return {
     // "So far today" against yesterday up to the same time, so a morning never looks like a bad day.
-    day: one(day, end, day - DAY, w.now - DAY),
-    yesterday: one(day - DAY, day, day - 2 * DAY, day - DAY),
+    day: one(day, end, day - DAY, w.now - DAY, HOUR),
+    yesterday: one(day - DAY, day, day - 2 * DAY, day - DAY, HOUR),
     week: one(day - 6 * DAY, end, day - 13 * DAY, w.now - 7 * DAY),
+    month: one(day - 29 * DAY, end, day - 59 * DAY, w.now - 30 * DAY),
   };
 }
 
