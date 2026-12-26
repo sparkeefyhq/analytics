@@ -1,23 +1,32 @@
 import { Fragment } from 'react';
 import { CHECKPOINTS } from '../../server/screens';
-import { Bars, Empty, Figures, Head, type PageProps } from '../components/parts';
+import { Bars, Empty, Head, type PageProps } from '../components/parts';
 import { howLong, int, plural, share } from '../format';
+import { biggest, dropOf, stepsOf } from '../steps';
 
 export function OnboardingPage(props: PageProps) {
   const d = props.data.onboarding[props.range];
-  const most = Math.max(1, ...d.screens.map((s) => s.reached));
-  const worst = Math.max(0, ...d.screens.map((s) => s.stopped));
+  const steps = stepsOf(d);
+  const drops = biggest(d.screens);
+  const lost = d.screens.reduce((n, s) => n + s.stopped, 0);
+  const part = (n: number) => `${d.started ? (n / d.started) * 100 : 0}%`;
   const phones = d.phones.length > 6 ? [...d.phones.slice(0, 5), d.phones.slice(5).reduce((a, p) => ({ maker: 'Others', reached: a.reached + p.reached, on: a.on + p.on }), { maker: 'Others', reached: 0, on: 0 })] : d.phones;
   const known = d.sources.filter((s) => s.name !== 'Not known');
   return (
     <>
-      <Head title="Onboarding" page={props}>Every screen in order: how many people reached it, how many stopped there, and how long they took.</Head>
-      <Figures items={[
-        { n: int(d.started), label: 'started setup' },
-        { n: int(d.finished), label: 'finished setup' },
-        { n: share(d.finished, d.started), label: 'of starters finish' },
-        { n: howLong(d.usualMs), label: 'usual time to finish' },
-      ]} />
+      <Head title="Onboarding" page={props}>Every screen in order: how many people went on, how many dropped, and how long they took.</Head>
+      <section className="key" aria-label="Total drop-off">
+        <div className="key-grid four">
+          <div className="first loss">
+            <b>{dropOf(lost, d.started).dropped}</b>
+            <span>total drop-off</span>
+            <small>{d.started === 0 ? 'Nobody has started setup yet' : `${int(lost)} of ${plural(d.started, 'person', 'people')} who started setup gave up`}</small>
+          </div>
+          <div><b>{int(d.started)}</b><span>started setup</span></div>
+          <div><b>{int(d.finished)}</b><span>finished setup ({share(d.finished, d.started)})</span></div>
+          <div><b>{howLong(d.usualMs)}</b><span>usual time to finish</span></div>
+        </div>
+      </section>
       <section className="card">
         <div>
           <h2>Where people stop</h2>
@@ -28,22 +37,46 @@ export function OnboardingPage(props: PageProps) {
             </p>
           )}
         </div>
-        {d.screens.length === 0 ? <Empty>Waiting for the first person to start setup.</Empty> : (
-          <div className="rows">
-            <div className="r hd"><span>Screen</span><span /><b>Reached</b><em>Stopped here</em><em>Time</em></div>
-            {d.screens.map((s, i) => (
-              <Fragment key={s.screen}>
-                {s.checkpoint !== d.screens[i - 1]?.checkpoint && <div className="cp">{s.checkpoint ? `${s.checkpoint}. ${CHECKPOINTS[s.checkpoint]}` : 'Screens from older apps'}</div>}
-                <div className={`r ${worst > 0 && s.stopped === worst ? 'worst' : ''}`}>
-                  <span>{s.name}{s.some && <small>Not everyone sees this</small>}</span>
-                  <div className="bar"><i style={{ width: `${(s.reached / most) * 100}%` }} /></div>
-                  <b>{int(s.reached)}</b>
-                  <em>{s.screen === 'Home' ? 'done' : `${int(s.stopped)} (${share(s.stopped, s.reached)})`}</em>
-                  <em>{howLong(s.ms)}</em>
-                </div>
-              </Fragment>
-            ))}
-          </div>
+        {steps.length === 0 ? <Empty>Waiting for the first person to start setup.</Empty> : (
+          <>
+            {drops.length > 0 && (
+              <div className="drops">
+                {drops.map((s, i) => (
+                  <div key={s.screen}>
+                    <span>{['Most people lost', 'Second most', 'Third most'][i]}</span>
+                    <b>{dropOf(s.stopped, s.reached).dropped}</b>
+                    <strong>{s.name}</strong>
+                    <small>{int(s.stopped)} of {plural(s.reached, 'person', 'people')} stopped here</small>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="steps">
+              <div className="step hd">
+                <span>Screen</span>
+                <span className="keys"><i className="in" />Still in setup<i className="out" />Dropped here</span>
+                <span>Reached</span><span>Went on</span><span>Dropped</span><span>Time</span><span className="total">Total drop-off</span>
+              </div>
+              {steps.map((s, i) => {
+                const { dropped, wentOn } = dropOf(s.stopped, s.reached);
+                return (
+                  <Fragment key={s.screen}>
+                    {(i === 0 || s.checkpoint !== steps[i - 1].checkpoint) && <div className="cp">{s.checkpoint ? `${s.checkpoint}. ${CHECKPOINTS[s.checkpoint]}` : 'Screens from older apps'}</div>}
+                    <div className={`step ${s.big ? 'big' : ''}`}>
+                      <span className="name">{s.name}{s.some && <small>Not everyone sees this</small>}</span>
+                      <span className="track" aria-hidden="true"><i className="in" style={{ width: part(s.left) }} />{!s.end && s.stopped > 0 && <i className="out" style={{ width: part(s.stopped) }} />}</span>
+                      <span data-l="Reached">{int(s.reached)}</span>
+                      <span data-l="Went on">{s.end ? 'Finished' : wentOn}</span>
+                      <span data-l="Dropped" className={`drop ${!s.end && s.stopped > 0 ? 'some' : ''}`}>{s.end ? '–' : <><b>{dropped}</b>{s.stopped > 0 && <small>{plural(s.stopped, 'person', 'people')}</small>}</>}</span>
+                      <span data-l="Time">{howLong(s.ms)}</span>
+                      <span data-l="Total drop-off" className="total"><b>{dropOf(s.lost, d.started).dropped}</b><small>{int(s.left)} of {int(d.started)} {s.end ? 'finished' : 'left'}</small></span>
+                    </div>
+                  </Fragment>
+                );
+              })}
+            </div>
+            <p className="note">“Dropped” is about one screen. “Total drop-off” adds up everyone lost so far. Some people skip screens, for example when they already have an account, so “Reached” can go up again.</p>
+          </>
         )}
       </section>
       <div className="two">
