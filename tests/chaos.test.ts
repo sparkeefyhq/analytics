@@ -140,6 +140,7 @@ test(`late, doubled and shuffled events never change a number (${WORLDS} made-up
       assert.deepEqual([u?.times ?? 0, u?.used ?? 0], [mine.taps, mine.used], `launch ${seed}, ${user}`);
     }
     assert.ok(computePerson(data, uid(4), NOW), `launch ${seed}`);
+    for (const o of Object.values(board.today.overview)) assert.ok(o.sent.now + o.ownWords <= o.used.now, `launch ${seed}: more sent than put in a chat`);
     // Everyone who started setup has finished, stopped at one screen, or is still busy.
     for (const o of [board.onboarding.all, board.onboarding.day]) {
       const steps = stepsOf(o);

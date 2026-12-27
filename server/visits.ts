@@ -31,6 +31,11 @@ export interface Visit {
   first: boolean;
   inserted: boolean;
   copied: boolean;
+  /**
+   * What the person then sent, for a reply that was put in the chat: Keefie's (as it was or changed a little), or their
+   * own words. null = not known: this is mostly seen when they open the bubble in that chat again.
+   */
+  sent: 'keefie' | 'own' | null;
   /** Why the phone could not put the reply in the chat box. Keefie then copies it for them instead. */
   notPut: string | null;
   /** Touches inside the bubble, where the app reported them. */
@@ -126,7 +131,7 @@ function toVisit(rows: Row[]): Visit | null {
   };
   const v: Visit = {
     id: rows[0].id, start: rows[0].at, end: rows[rows.length - 1].at, app: rows.find((r) => r.app)?.app ?? '',
-    result: 'closed', reason: null, used: false, first: false, inserted: false, copied: false, notPut: null, touches: null, waitMs: null, moods: [], relationship: null,
+    result: 'closed', reason: null, used: false, first: false, inserted: false, copied: false, sent: null, notPut: null, touches: null, waitMs: null, moods: [], relationship: null,
   };
   let shown = 0;
   let asked = 0;
@@ -138,6 +143,8 @@ function toVisit(rows: Row[]): Visit | null {
     if (r.kind === 'not_put') v.notPut = r.reason;
     if (r.kind !== 'use') continue;
     const e = r.e;
+    if (e.sentOutcome === 'as_is' || e.sentOutcome === 'edited') v.sent = 'keefie';
+    else if (e.sentOutcome === 'own') v.sent ??= 'own';
     if (e.action === 'draft' || e.action === 'refine') {
       if (!v.used) asked += 1;
       if (e.mood) v.moods.push(e.mood);
@@ -168,6 +175,7 @@ function toVisit(rows: Row[]): Visit | null {
     }
     if (v.used && summary.firstTry !== null) v.first = summary.firstTry;
   }
+  if (!v.used) v.sent = null;
   const phoneReason = fails.map((f) => f.reason).find((r) => r !== 'no_reply') ?? null;
   // The app calls every server error "sleeping". When the backend wrote the failure down it was awake: the reply was turned down.
   const reason = phoneReason === 'sleeping' && backendReason ? backendReason : phoneReason ?? backendReason;

@@ -208,6 +208,14 @@ h3 { font-size: 15px; line-height: 1.4; font-weight: 600; }
 .r.hd { border: 0; }
 .r.hd > * { color: var(--soft); font-size: 12px; font-weight: 500; }
 .r.short { grid-template-columns: minmax(90px, 170px) minmax(0, 1fr) 84px; }
+/* Something that can't wait, above everything else */
+.alarm { background: #b9544b; color: #fff; border-radius: 16px; padding: 18px 22px; display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.alarm.watch { background: var(--red-bg); color: var(--ink); border: 1px solid var(--red-line); }
+.alarm h2 { color: inherit; font-size: 20px; line-height: 26px; margin: 0; }
+.alarm p { margin: 4px 0 0; font-size: 15px; line-height: 21px; }
+.alarm button { all: unset; box-sizing: border-box; cursor: pointer; background: #fff; color: #a5443b; font-weight: 600; font-size: 14px; line-height: 20px; padding: 10px 16px; border-radius: 10px; }
+.alarm button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
 /* A number that opens the list of people behind it */
 button.first { all: unset; box-sizing: border-box; background: #fff; color: var(--ink); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; justify-content: center; gap: 2px; cursor: pointer; }
 button.first:disabled { cursor: default; }
@@ -279,7 +287,7 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); }
 .use b { display: block; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.7px; color: var(--purple); font-variant-numeric: tabular-nums; }
 .use span { font-size: 13px; color: var(--soft); }
 .use.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.use.sm { grid-template-columns: repeat(3, 1fr); margin-top: 14px; }
+.use.sm { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); margin-top: 14px; }
 .use.sm b { font-size: 20px; line-height: 26px; }
 
 /* Tables */
@@ -416,3 +424,5 @@ dialog .close { float: inline-end; }
 .login .gbtn { min-height: 44px; display: grid; place-items: center; margin-bottom: 14px; }
 .login p { text-align: center; }
 .login .err { color: var(--red); font-size: 13px; margin-top: 12px; }
+
+.fate { margin-bottom: 14px; }

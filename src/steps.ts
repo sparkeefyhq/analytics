@@ -1,4 +1,5 @@
 import type { OnboardingBoard } from '../server/board';
+import { OLD_APP } from '../server/screens';
 
 type Screen = OnboardingBoard['screens'][number];
 export interface Step extends Screen {
@@ -33,7 +34,7 @@ export function stepsOf(d: Pick<OnboardingBoard, 'screens' | 'started'>): Step[]
 
 /** The screens that lose the most people, most first; the higher share first when it is the same number. */
 export const biggest = (screens: Screen[]): Screen[] =>
-  screens.filter((s) => s.screen !== 'Home' && s.stopped > 0).sort((a, b) => b.stopped - a.stopped || b.stopped / b.reached - a.stopped / a.reached).slice(0, BIG);
+  screens.filter((s) => s.screen !== 'Home' && s.screen !== OLD_APP && s.stopped > 0).sort((a, b) => b.stopped - a.stopped || b.stopped / b.reached - a.stopped / a.reached).slice(0, BIG);
 
 /** Dropped and went on, in whole percents that always add up to 100. */
 export function dropOf(stopped: number, reached: number): { dropped: string; wentOn: string } {

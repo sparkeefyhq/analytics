@@ -73,7 +73,7 @@ export function RetentionPage({ data }: PageProps) {
           { n: int(r.active.today), label: 'active today' },
           { n: int(r.active.week), label: 'active in 7 days' },
           { n: int(r.active.month), label: 'active in 30 days', extra: r.active.month > 0 && <Tag tone="pur">{share(r.active.today, r.active.month)} active today</Tag> },
-          { n: share(r.again.n, r.again.d), label: 'of reply users used one on another day' },
+          { n: share(r.again.n, r.again.d), label: 'who put a reply in a chat did it again on another day' },
         ]} />
       </section>
       <section className="card">

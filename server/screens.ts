@@ -23,6 +23,9 @@ const OLD: Record<string, string> = {
   OverlayVideo: 'Bubble video', RelationshipSelect: 'Relationship', PersonName: 'Their name', GenderSelect: 'Their gender', Traits: 'Their traits',
   OnboardingQuestion: 'Question', ProfilePicture: 'Their picture', Privacy: 'Privacy',
 };
+/** Those screens as one line on Onboarding: seven rows for the few people still on an old app hid the real path. */
+export const OLD_APP = 'OldApp';
+export const setupRow = (s: string) => (s in OLD ? OLD_APP : s);
 /** Adding a person inside the app opens the same screens older apps had in setup. After Home they mean "Add a person". */
 export const ADD_PERSON = new Set(['AddContactFlow', 'RelationshipSelect', 'PersonName', 'GenderSelect', 'Traits', 'OnboardingQuestion', 'ProfilePicture']);
 const APP: Record<string, string> = {
@@ -36,7 +39,7 @@ const setupIndex = new Map(SETUP.map(([s], i) => [s, i]));
 export const isSetupScreen = (s: string) => setupIndex.has(s) || s in OLD;
 export const setupOrder = (s: string) => setupIndex.get(s) ?? SETUP.length;
 export const checkpointOf = (s: string) => SETUP[setupIndex.get(s) ?? -1]?.[1] ?? null;
-export const screenName = (s: string) => SETUP[setupIndex.get(s) ?? -1]?.[2] ?? OLD[s] ?? APP[s] ?? capital(words(s).toLowerCase());
+export const screenName = (s: string) => s === OLD_APP ? 'Setup in the old app' : SETUP[setupIndex.get(s) ?? -1]?.[2] ?? OLD[s] ?? APP[s] ?? capital(words(s).toLowerCase());
 
 /** Failures: the tap gave the person nothing because something went wrong. */
 const FAIL: Record<string, string> = {
