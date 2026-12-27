@@ -20,8 +20,8 @@ export function OverlayPage(props: PageProps) {
       <Figures items={[
         { n: int(d.taps), label: 'bubble taps' },
         { n: share(d.failed, d.taps), label: 'of taps failed', extra: <Goal ok={none ? null : d.failed / d.taps < 0.03}>under 3%</Goal> },
-        { n: share(d.used, d.replies), label: 'of replies were used' },
-        { n: share(d.first, d.used), label: 'used on the first try', extra: <Goal ok={d.used ? d.first / d.used >= 0.5 : null}>50% or more</Goal> },
+        { n: share(d.used, d.replies), label: 'of replies were put in a chat' },
+        { n: share(d.first, d.used), label: 'put in on the first try', extra: <Goal ok={d.used ? d.first / d.used >= 0.5 : null}>50% or more</Goal> },
         { n: secs(d.p95), label: `slowest 1 in 20${d.p50 === null ? '' : ` (usual wait ${secs(d.p50)})`}`, extra: <Goal ok={d.p95 === null ? null : d.p95 <= SLOW_MS}>3s or less</Goal> },
       ]} />
 
@@ -59,7 +59,7 @@ export function OverlayPage(props: PageProps) {
         <h2>By app</h2>
         {none ? <Empty>Apps appear here as people use the bubble in them.</Empty> : (
           <table className="stack">
-            <thead><tr><th>App</th><th className="num">People</th><th className="num">Taps</th><th className="num">Failed</th><th className="num">Replies used</th><th className="num">Use rate</th></tr></thead>
+            <thead><tr><th>App</th><th className="num">People</th><th className="num">Taps</th><th className="num">Failed</th><th className="num">Put in chat</th><th className="num">Of replies</th></tr></thead>
             <tbody>
               {[...d.apps, total].map((a, i) => {
                 const B = i === d.apps.length ? 'b' : 'span';
@@ -69,8 +69,8 @@ export function OverlayPage(props: PageProps) {
                     <td className="num" data-l="People"><B>{int(a.people)}</B></td>
                     <td className="num" data-l="Taps"><B>{int(a.taps)}</B></td>
                     <td className="num" data-l="Failed"><B>{int(a.failed)} ({share(a.failed, a.taps)})</B></td>
-                    <td className="num" data-l="Replies used"><B>{int(a.used)}</B></td>
-                    <td className="num" data-l="Use rate"><B>{share(a.used, a.replies)}</B></td>
+                    <td className="num" data-l="Put in chat"><B>{int(a.used)}</B></td>
+                    <td className="num" data-l="Of replies"><B>{share(a.used, a.replies)}</B></td>
                   </tr>
                 );
               })}
@@ -80,11 +80,21 @@ export function OverlayPage(props: PageProps) {
       </section>
 
       <section>
-        <h2 className="section-title">How replies were used</h2>
+        <h2 className="section-title">What happened to the replies</h2>
+        {d.used > 0 && (
+          <div className="card fate">
+            <p className="sub">Of {plural(d.used, 'reply', 'replies')} put in a chat. We mostly see what was sent when someone opens the bubble in that chat again, so the real number sent is probably higher.</p>
+            <Bars items={[
+              { label: 'Sent for sure', n: d.sent, of: d.used },
+              { label: 'Sent their own words', n: d.ownWords, of: d.used },
+              { label: 'Not known', n: d.used - d.sent - d.ownWords, of: d.used },
+            ]} text={(b) => `${int(b.n)} (${share(b.n, d.used)})`} />
+          </div>
+        )}
         <Figures items={[
           { n: int(d.inserted), label: 'put straight into the chat' },
           { n: int(d.copied), label: 'copied instead' },
-          { n: int(d.used - d.first), label: 'used after asking again' },
+          { n: int(d.used - d.first), label: 'put in after asking again' },
           { n: one(d.touches), label: 'touches per visit to the bubble' },
           { n: usd(d.costPerReply), label: `cost per reply${d.costTotal ? ` · ${usd(d.costTotal)} in total` : ''}` },
         ]} />
@@ -124,15 +134,15 @@ function WhoUses({ data, openUser }: PageProps) {
       </div>
       {everyone.length === 0 ? <Empty>The first person to tap the bubble appears here.</Empty> : rows.length === 0 ? <Empty>Nobody matches that.</Empty> : (
         <table className="stack">
-          <thead><tr><th>Name</th><th className="num">Times</th><th className="num">Per day used</th><th className="num">Replies used</th><th className="num">Put in chat</th><th>Main app</th><th>Last used</th></tr></thead>
+          <thead><tr><th>Name</th><th className="num">Times</th><th className="num">Per day used</th><th className="num">Put in chat</th><th className="num">Sent for sure</th><th>Main app</th><th>Last used</th></tr></thead>
           <tbody>
             {rows.slice(0, show).map((u) => (
               <tr key={u.id}>
                 <td data-l="Name"><button type="button" className="who" onClick={() => openUser(u.id)}>{u.name ?? 'No name yet'}</button></td>
                 <td className="num" data-l="Times"><b>{int(u.times)}</b></td>
                 <td className="num" data-l="Per day used">{one(u.usedDays ? u.times / u.usedDays : null)}</td>
-                <td className="num" data-l="Replies used">{int(u.used)}</td>
-                <td className="num" data-l="Put in chat">{int(u.inserted)}</td>
+                <td className="num" data-l="Put in chat">{int(u.used)}</td>
+                <td className="num" data-l="Sent for sure">{int(u.sent)}</td>
                 <td data-l="Main app">{u.app ?? '–'}</td>
                 <td data-l="Last used">{u.lastTapAt ? ago(u.lastTapAt) : '–'}</td>
               </tr>

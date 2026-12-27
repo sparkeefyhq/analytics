@@ -6,7 +6,7 @@
  * An account whose phone we could not see (blocked or older app) still counts, from the day it was made.
  */
 import { whyLeft, type Left } from './dropoff';
-import { startedFresh } from './phones';
+import { notNew, startedFresh } from './phones';
 import { isSetupScreen, makerName, sourceName } from './screens';
 import type { Dataset, PhoneEvent } from './types';
 
@@ -47,7 +47,7 @@ export function buildInstalls(data: Dataset): Install[] {
   const groups = new Map<string, PhoneEvent[]>();
   for (const e of data.phone ?? []) (groups.get(e.install) ?? groups.set(e.install, []).get(e.install)!).push(e);
 
-  const again = startedFresh(data.phone ?? []);
+  const again = new Set([...startedFresh(data.phone ?? []), ...notNew(data.phone ?? [])]);
   const out: Install[] = [];
   const seen = new Set<string>();
   for (const [key, events] of groups) {

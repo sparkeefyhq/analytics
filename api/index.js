@@ -78,6 +78,111 @@ async function getSession(request) {
   }
 }
 
+// server/dropoff.ts
+var times = (n) => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
+var LOGIN = /* @__PURE__ */ new Set(["StartJourney", "PhoneLogin", "Otp"]);
+function whyLeft(events, seen, last) {
+  const far = seen[seen.length - 1] ?? last;
+  const back = far !== last ? "Went back and left. No problem was recorded" : null;
+  const near = (screens) => screens.has(far) || screens.has(last);
+  const latest = (names) => events.reduce((a, e) => names.includes(e.event) ? e.event : a, null);
+  const reachedFar = events.findIndex((e) => e.screen === far);
+  const triedAfter = events.some((e, i) => i > reachedFar && (e.event === "accessibility_permission_not_granted" || e.event === "accessibility_consent_declined"));
+  const signedIn = events.some((e) => e.event === "login_completed" || e.event === "signup_completed");
+  if (near(LOGIN) && !signedIn) {
+    const failed = events.filter((e) => e.event === "auth_failed").map((e) => String(e.d.error_category ?? e.d.reason ?? "unknown")).filter((r) => r !== "cancelled");
+    const wrong = failed.filter((r) => r === "wrong_code").length;
+    if (failed.length > 0) {
+      const kind = failed[failed.length - 1];
+      return {
+        far,
+        sure: true,
+        about: "login",
+        why: wrong > 0 && wrong === failed.length ? `Typed a wrong login code ${times(wrong)}` : kind === "otp_send_failed" ? "The login code could not be sent" : kind === "network" ? "Login failed: no internet" : `Login failed ${times(failed.length)}${wrong > 0 ? `, ${times(wrong)} with a wrong code` : ""}`
+      };
+    }
+    const asked = events.filter((e) => e.event === "signup_started").pop();
+    if (last === "Otp") return { far, sure: true, about: "login", why: "Asked for a login code, never finished typing it" };
+    if (asked?.screen === "StartJourney") return { far, sure: true, about: "login", why: "Opened Google sign-in, didn\u2019t finish it" };
+    if (far === "PhoneLogin") return { far, sure: true, about: "login", why: "Got to the phone number screen, never asked for a code" };
+    if (far === "StartJourney" && !back) return { far, sure: true, about: "login", why: "Saw the login choices, didn\u2019t pick one" };
+  }
+  if ((near(/* @__PURE__ */ new Set(["Permissions"])) || seen.includes("Permissions") && triedAfter) && !events.some((e) => e.event === "accessibility_permission_granted")) {
+    const end = latest(["accessibility_consent_declined", "accessibility_permission_not_granted", "accessibility_settings_opened", "accessibility_permission_cta_clicked"]);
+    return {
+      far,
+      sure: true,
+      about: "accessibility",
+      why: end === "accessibility_consent_declined" ? "Said no to turning on accessibility" : end === "accessibility_permission_not_granted" ? "Opened Android settings, but didn\u2019t turn accessibility on" : end === "accessibility_settings_opened" ? "Opened Android settings and never came back" : end ? "Tapped Enable, but didn\u2019t go on" : "Never tapped Enable for accessibility"
+    };
+  }
+  if (back) return { far, sure: false, about: "back", why: back };
+  return { far, sure: false, about: null, why: "Left the app here. No problem was recorded" };
+}
+
+// server/phones.ts
+var PLAY_TEST_MODELS = /* @__PURE__ */ new Set(["oneplus8pro"]);
+var isPlayTestPhone = (d) => typeof d?.device_model === "string" && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
+var isIphone = (d) => d?.platform === "ios";
+var NEAR_MS = 6 * 60 * 6e4;
+function ourWipedInstalls(rows, isTeam) {
+  const phoneOf = (r) => typeof r.d.device_model === "string" ? `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}` : null;
+  const ours = /* @__PURE__ */ new Map();
+  const unnamed = /* @__PURE__ */ new Map();
+  const named = new Set(rows.filter((r) => r.id).map((r) => r.install));
+  for (const r of rows) {
+    const phone = phoneOf(r);
+    if (!phone) continue;
+    const at = Date.parse(r.ts);
+    if (isTeam(r)) (ours.get(phone) ?? ours.set(phone, []).get(phone)).push(at);
+    else if (!named.has(r.install)) {
+      const u = unnamed.get(r.install);
+      if (u) {
+        u.from = Math.min(u.from, at);
+        u.to = Math.max(u.to, at);
+      } else unnamed.set(r.install, { phone, from: at, to: at });
+    }
+  }
+  return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
+}
+var FRESH_MS = 5 * 6e4;
+var NOT_NEW = new Set(["2026-12-22T23:07:59+05:30", "2026-12-23T22:55:59+05:30", "2026-12-24T19:55:19+05:30"].map((at) => Date.parse(at) / 1e3));
+function notNew(rows) {
+  const installs = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = installs.get(r.install) ?? installs.set(r.install, { phone: null, id: null, open: null, last: at }).get(r.install);
+    if (typeof r.d.device_model === "string") p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}`;
+    p.id ??= r.id;
+    p.last = Math.max(p.last, at);
+    if (r.event === "first_open") p.open = Math.min(p.open ?? at, at);
+  }
+  const opened = /* @__PURE__ */ new Map();
+  for (const p of installs.values()) if (p.phone && p.open !== null) (opened.get(p.phone) ?? opened.set(p.phone, []).get(p.phone)).push(p.open);
+  return new Set([...installs].filter(([, p]) => !p.id && p.open !== null && (NOT_NEW.has(Math.floor(p.open / 1e3)) || p.phone !== null && opened.get(p.phone).some((at) => at > p.last && at - p.last <= FRESH_MS))).map(([install]) => install));
+}
+var START_OVER_MS = 30 * 6e4;
+function startedFresh(rows) {
+  const phones = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = phones.get(r.install) ?? phones.set(r.install, { phone: null, id: null, from: at, found: null, login: false, made: null }).get(r.install);
+    if (typeof r.d.device_model === "string") p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}`;
+    p.id ??= r.id;
+    p.from = Math.min(p.from, at);
+    if (r.screen === "FoundAccount") p.found = Math.min(p.found ?? at, at);
+    if (r.screen === "StartJourney") p.login = true;
+    if (r.event === "signup_completed") p.made = Math.max(p.made ?? at, at);
+  }
+  const old = /* @__PURE__ */ new Set();
+  for (const n of phones.values()) {
+    if (!n.id || !n.phone || n.found === null || n.made === null || n.made < n.found || n.made - n.found > START_OVER_MS) continue;
+    const before = [...phones].filter(([, o]) => !o.id && o.login && o.phone === n.phone && o.from < n.from).sort((a, b) => b[1].from - a[1].from)[0];
+    if (before) old.add(before[0]);
+  }
+  return old;
+}
+
 // server/screens.ts
 var SETUP = [
   ["IntroVideo", 1, "Intro video"],
@@ -126,6 +231,8 @@ var OLD = {
   ProfilePicture: "Their picture",
   Privacy: "Privacy"
 };
+var OLD_APP = "OldApp";
+var setupRow = (s) => s in OLD ? OLD_APP : s;
 var ADD_PERSON = /* @__PURE__ */ new Set(["AddContactFlow", "RelationshipSelect", "PersonName", "GenderSelect", "Traits", "OnboardingQuestion", "ProfilePicture"]);
 var APP = {
   AIChat: "Chat with Keefie",
@@ -147,7 +254,7 @@ var setupIndex = new Map(SETUP.map(([s], i) => [s, i]));
 var isSetupScreen = (s) => setupIndex.has(s) || s in OLD;
 var setupOrder = (s) => setupIndex.get(s) ?? SETUP.length;
 var checkpointOf = (s) => SETUP[setupIndex.get(s) ?? -1]?.[1] ?? null;
-var screenName = (s) => SETUP[setupIndex.get(s) ?? -1]?.[2] ?? OLD[s] ?? APP[s] ?? capital(words(s).toLowerCase());
+var screenName = (s) => s === OLD_APP ? "Setup in the old app" : SETUP[setupIndex.get(s) ?? -1]?.[2] ?? OLD[s] ?? APP[s] ?? capital(words(s).toLowerCase());
 var FAIL = {
   slow: "Took too long",
   offline: "No internet",
@@ -175,91 +282,6 @@ function sourceName(d) {
   return source ? capital(words(source)) : "Not known";
 }
 
-// server/dropoff.ts
-var times = (n) => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
-var LOGIN = /* @__PURE__ */ new Set(["StartJourney", "PhoneLogin", "Otp"]);
-function whyLeft(events, seen, last) {
-  const far = seen[seen.length - 1] ?? last;
-  const back = far !== last ? `Went back from \u201C${screenName(far)}\u201D and left` : null;
-  const near = (screens) => screens.has(far) || screens.has(last);
-  const latest = (names) => events.reduce((a, e) => names.includes(e.event) ? e.event : a, null);
-  const signedIn = events.some((e) => e.event === "login_completed" || e.event === "signup_completed");
-  if (near(LOGIN) && !signedIn) {
-    const failed = events.filter((e) => e.event === "auth_failed").map((e) => String(e.d.error_category ?? e.d.reason ?? "unknown")).filter((r) => r !== "cancelled");
-    const wrong = failed.filter((r) => r === "wrong_code").length;
-    if (failed.length > 0) {
-      const kind = failed[failed.length - 1];
-      return {
-        far,
-        sure: true,
-        why: wrong > 0 && wrong === failed.length ? `Typed a wrong login code ${times(wrong)}` : kind === "otp_send_failed" ? "The login code could not be sent" : kind === "network" ? "Login failed: no internet" : `Login failed ${times(failed.length)}${wrong > 0 ? `, ${times(wrong)} with a wrong code` : ""}`
-      };
-    }
-    const asked = events.filter((e) => e.event === "signup_started").pop();
-    if (last === "Otp") return { far, sure: true, why: "Asked for a login code, never finished typing it" };
-    if (asked?.screen === "StartJourney") return { far, sure: true, why: "Opened Google sign-in, didn\u2019t finish it" };
-    if (far === "PhoneLogin") return { far, sure: true, why: "Got to the phone number screen, never asked for a code" };
-    if (far === "StartJourney" && !back) return { far, sure: true, why: "Saw the login choices, didn\u2019t pick one" };
-  }
-  if (near(/* @__PURE__ */ new Set(["Permissions"])) && !events.some((e) => e.event === "accessibility_permission_granted")) {
-    const end = latest(["accessibility_consent_declined", "accessibility_permission_not_granted", "accessibility_settings_opened", "accessibility_permission_cta_clicked"]);
-    return {
-      far,
-      sure: true,
-      why: end === "accessibility_consent_declined" ? "Said no to turning on accessibility" : end === "accessibility_permission_not_granted" ? "Opened Android settings, but didn\u2019t turn accessibility on" : end === "accessibility_settings_opened" ? "Opened Android settings and never came back" : end ? "Tapped Enable, but didn\u2019t go on" : "Never tapped Enable for accessibility"
-    };
-  }
-  if (back) return { far, sure: true, why: back };
-  return { far, sure: false, why: "Left the app here. No problem was recorded" };
-}
-
-// server/phones.ts
-var PLAY_TEST_MODELS = /* @__PURE__ */ new Set(["oneplus8pro"]);
-var isPlayTestPhone = (d) => typeof d?.device_model === "string" && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
-var isIphone = (d) => d?.platform === "ios";
-var NEAR_MS = 6 * 60 * 6e4;
-function ourWipedInstalls(rows, isTeam) {
-  const phoneOf = (r) => typeof r.d.device_model === "string" ? `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}` : null;
-  const ours = /* @__PURE__ */ new Map();
-  const unnamed = /* @__PURE__ */ new Map();
-  const named = new Set(rows.filter((r) => r.id).map((r) => r.install));
-  for (const r of rows) {
-    const phone = phoneOf(r);
-    if (!phone) continue;
-    const at = Date.parse(r.ts);
-    if (isTeam(r)) (ours.get(phone) ?? ours.set(phone, []).get(phone)).push(at);
-    else if (!named.has(r.install)) {
-      const u = unnamed.get(r.install);
-      if (u) {
-        u.from = Math.min(u.from, at);
-        u.to = Math.max(u.to, at);
-      } else unnamed.set(r.install, { phone, from: at, to: at });
-    }
-  }
-  return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
-}
-var START_OVER_MS = 30 * 6e4;
-function startedFresh(rows) {
-  const phones = /* @__PURE__ */ new Map();
-  for (const r of rows) {
-    const at = Date.parse(r.ts);
-    const p = phones.get(r.install) ?? phones.set(r.install, { phone: null, id: null, from: at, found: null, login: false, made: null }).get(r.install);
-    if (typeof r.d.device_model === "string") p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? "")}`;
-    p.id ??= r.id;
-    p.from = Math.min(p.from, at);
-    if (r.screen === "FoundAccount") p.found = Math.min(p.found ?? at, at);
-    if (r.screen === "StartJourney") p.login = true;
-    if (r.event === "signup_completed") p.made = Math.max(p.made ?? at, at);
-  }
-  const old = /* @__PURE__ */ new Set();
-  for (const n of phones.values()) {
-    if (!n.id || !n.phone || n.found === null || n.made === null || n.made < n.found || n.made - n.found > START_OVER_MS) continue;
-    const before = [...phones].filter(([, o]) => !o.id && o.login && o.phone === n.phone && o.from < n.from).sort((a, b) => b[1].from - a[1].from)[0];
-    if (before) old.add(before[0]);
-  }
-  return old;
-}
-
 // server/installs.ts
 var t = (iso) => Date.parse(iso);
 var byTime = (a, b) => a.ts.length === 24 && b.ts.length === 24 && a.ts.endsWith("Z") && b.ts.endsWith("Z") ? a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0 : t(a.ts) - t(b.ts);
@@ -270,7 +292,7 @@ function buildInstalls(data) {
   const people = new Map(data.people.map((p) => [p.id, p]));
   const groups = /* @__PURE__ */ new Map();
   for (const e of data.phone ?? []) (groups.get(e.install) ?? groups.set(e.install, []).get(e.install)).push(e);
-  const again = startedFresh(data.phone ?? []);
+  const again = /* @__PURE__ */ new Set([...startedFresh(data.phone ?? []), ...notNew(data.phone ?? [])]);
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const [key2, events] of groups) {
@@ -392,7 +414,9 @@ function buildRequests(data, ids) {
 
 // server/problems.ts
 var MIN_PEOPLE = 20;
+var MIN_SETUP = 10;
 var LIMITS = {
+  setup: { watch: 30, fix: 50 },
   stop: { watch: 15, fix: 25 },
   fail: { watch: 3, fix: 8 },
   slowMs: { watch: 3e3, fix: 6e3 },
@@ -412,6 +436,21 @@ function findProblems(s) {
   } else if (s.silentMin !== null && s.daytime && s.activeWeek >= MIN_PEOPLE) {
     const l = level(s.silentMin, LIMITS.silentMin);
     if (l) out.push({ key: "silent", level: l, title: `No data has arrived for ${Math.round(s.silentMin)} minutes`, see: "It\u2019s daytime and people normally use Keefie now, so something may be blocking events.", todo: "Open the app and tap the bubble. If it doesn\u2019t show up on this page in 5 minutes, check the backend.", page: null });
+  }
+  if (s.setup.started >= MIN_SETUP) {
+    const p = pct(s.setup.left, s.setup.started);
+    const l = level(p, LIMITS.setup);
+    const b = s.setup.because;
+    const why = [[b.accessibility, "never turned on accessibility"], [b.back, "went back out"], [b.login, "got stuck at login"]];
+    const said = why.filter(([n]) => n > 0).sort((x, y) => y[0] - x[0]).map(([n, words2]) => `${n} ${words2}`);
+    if (l) out.push({
+      key: "setup",
+      level: l,
+      title: `${whole(p)} of new people leave before they finish setup`,
+      see: `${s.setup.left} of ${s.setup.started} people in the last 7 days.${said.length ? ` ${said.join(", ")}.` : ""}`,
+      todo: "Open Onboarding and click the total drop-off to see who left and why.",
+      page: "onboarding"
+    });
   }
   if (s.taps.people >= MIN_PEOPLE) {
     const now = pct(s.taps.failed, s.taps.taps);
@@ -453,7 +492,7 @@ function findProblems(s) {
     if (l) out.push({ key: "slow", level: l, title: `1 in 20 replies takes ${secs(s.speed.p95)} or longer`, see: `That is ${s.speed.when}. The goal is 3 seconds.${s.speed.p50 ? ` The usual wait is ${secs(s.speed.p50)}.` : ""}`, todo: "Look at \u201CReply speed\u201D to see which hours are slow, then ask the backend side what changed then.", page: "overlay" });
   }
   if (s.use.people >= MIN_PEOPLE && s.use.used > 0 && pct(s.use.first, s.use.used) >= 50)
-    out.push({ key: "first", level: "good", title: `${whole(pct(s.use.first, s.use.used))} of used replies are the first one Keefie wrote`, see: `${s.use.first} of ${s.use.used} used replies in the last 7 days needed no second try.`, todo: null, page: "overlay" });
+    out.push({ key: "first", level: "good", title: `${whole(pct(s.use.first, s.use.used))} of replies put in a chat are the first one Keefie wrote`, see: `${s.use.first} of ${s.use.used} of them in the last 7 days needed no second try.`, todo: null, page: "overlay" });
   const rank = { fix: 0, watch: 1, good: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
 }
@@ -538,6 +577,7 @@ function toVisit(rows) {
     first: false,
     inserted: false,
     copied: false,
+    sent: null,
     notPut: null,
     touches: null,
     waitMs: null,
@@ -554,6 +594,8 @@ function toVisit(rows) {
     if (r.kind === "not_put") v.notPut = r.reason;
     if (r.kind !== "use") continue;
     const e = r.e;
+    if (e.sentOutcome === "as_is" || e.sentOutcome === "edited") v.sent = "keefie";
+    else if (e.sentOutcome === "own") v.sent ??= "own";
     if (e.action === "draft" || e.action === "refine") {
       if (!v.used) asked += 1;
       if (e.mood) v.moods.push(e.mood);
@@ -583,6 +625,7 @@ function toVisit(rows) {
     }
     if (v.used && summary.firstTry !== null) v.first = summary.firstTry;
   }
+  if (!v.used) v.sent = null;
   const phoneReason = fails.map((f) => f.reason).find((r) => r !== "no_reply") ?? null;
   const reason = phoneReason === "sleeping" && backendReason ? backendReason : phoneReason ?? backendReason;
   if (shown > 0 || v.used) v.result = "reply";
@@ -636,6 +679,7 @@ function world(data, audience, version, now) {
   for (const r of data.activity) if (ids.has(r.id) && !exactHours.has(`${r.id}|${Math.floor(t4(r.hour) / HOUR)}`)) mark(r.id, istDay(t4(r.hour)), r.surface === "overlay" ? 2 : 1);
   return { data, now, today: istDay(now), ids, people, joinedAt: new Map(people.map((p) => [p.id, p.signupAt])), installs, visits: buildVisits(mine), phone: mine.phone, active };
 }
+var stoppedAt = (i) => i.left?.about === "accessibility" ? "Permissions" : i.left?.far ?? i.screens[i.screens.length - 1].screen;
 function onboarding(w, from) {
   const list2 = w.installs.filter((i) => i.at >= from && i.screens.length > 0);
   const rows = /* @__PURE__ */ new Map();
@@ -647,20 +691,18 @@ function onboarding(w, from) {
   let finished = 0;
   const gone = [];
   for (const i of list2) {
-    for (const s of i.screens) {
-      if (s.screen === "Home") continue;
-      row(s.screen).reached += 1;
-      if (s.ms > 0) row(s.screen).ms.push(s.ms);
-    }
+    for (const s of new Set(i.screens.map((x) => setupRow(x.screen)))) if (s !== "Home") row(s).reached += 1;
+    for (const s of i.screens) if (s.screen !== "Home" && s.ms > 0) row(setupRow(s.screen)).ms.push(s.ms);
     if (done(i)) {
       finished += 1;
       row("Home").reached += 1;
     } else if (w.now - i.lastAt < STILL_GOING_MS) stillGoing += 1;
     else {
-      row(i.screens[i.screens.length - 1].screen).stopped += 1;
+      row(setupRow(stoppedAt(i))).stopped += 1;
       gone.push(i);
     }
   }
+  const about = (x) => gone.filter((i) => i.left?.about === x).length;
   const phones = /* @__PURE__ */ new Map();
   for (const i of list2) {
     if (!i.maker || !i.screens.some((s) => s.screen === "Permissions")) continue;
@@ -684,8 +726,11 @@ function onboarding(w, from) {
     screens: [...rows.entries()].sort((a, b) => setupOrder(a[0]) - setupOrder(b[0]) || b[1].reached - a[1].reached).map(([screen, r]) => ({ screen, name: screenName(screen), checkpoint: checkpointOf(screen), reached: r.reached, stopped: r.stopped, ms: quantile(r.ms, 0.5), some: SOME_PEOPLE.has(screen) })),
     phones: [...phones.entries()].map(([maker, p]) => ({ maker, ...p })).sort((a, b) => b.reached - a.reached),
     sources: [...sources.entries()].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.installs - a.installs),
+    because: { accessibility: about("accessibility"), login: about("login"), back: about("back") },
     dropped: gone.sort((a, b) => b.lastAt - a.lastAt).slice(0, DROPPED_MAX).map((i) => {
       const last = i.screens[i.screens.length - 1];
+      const stop = stoppedAt(i);
+      const ms2 = i.screens.find((s) => s.screen === stop)?.ms ?? 0;
       return {
         key: i.key,
         id: i.user,
@@ -693,12 +738,12 @@ function onboarding(w, from) {
         phone: phoneName(i.maker, i.model),
         version: i.version,
         at: new Date(i.lastAt).toISOString(),
-        screen: last.screen,
-        where: screenName(last.screen),
-        far: i.left && i.left.far !== last.screen ? screenName(i.left.far) : null,
+        screen: setupRow(stop),
+        where: screenName(stop),
+        last: stop !== last.screen ? screenName(last.screen) : null,
         why: i.left?.why ?? "Left the app here. No problem was recorded",
         sure: i.left?.sure ?? false,
-        ms: last.ms > 0 ? last.ms : null
+        ms: ms2 > 0 ? ms2 : null
       };
     })
   };
@@ -725,6 +770,8 @@ function overlay(w, from, requests) {
     closed: count((x) => x.result === "closed"),
     replies: count((x) => x.result === "reply"),
     used: count((x) => x.used),
+    sent: count((x) => x.sent === "keefie"),
+    ownWords: count((x) => x.sent === "own"),
     first: count((x) => x.used && x.first),
     inserted: count((x) => x.inserted),
     copied: count((x) => x.copied && !x.inserted),
@@ -793,7 +840,7 @@ function pathOf(p0, { hasTapped, gotReply, hasUsed, useDays }) {
   const p4 = p3.filter((i) => gotReply.has(i.user));
   const p5 = p4.filter((i) => hasUsed.has(i.user));
   const p6 = p5.filter((i) => (useDays.get(i.user)?.size ?? 0) > 1);
-  return [["installed", "Installed", p0], ["signed", "Signed in", p1], ["setup", "Finished setup", p2], ["tapped", "Tapped the bubble", p3], ["reply", "Got a reply", p4], ["used", "Used a reply", p5], ["again", "Used it again another day", p6]].map(([key2, label, l]) => ({ key: key2, label, n: l.length }));
+  return [["installed", "Installed", p0], ["signed", "Signed in", p1], ["setup", "Finished setup", p2], ["tapped", "Tapped the bubble", p3], ["reply", "Got a reply", p4], ["used", "Put a reply in a chat", p5], ["again", "Used it again another day", p6]].map(([key2, label, l]) => ({ key: key2, label, n: l.length }));
 }
 var NEW_PEOPLE_MAX = 40;
 var DROPPED_MAX = 500;
@@ -823,13 +870,13 @@ function overviews(w, sets, moments) {
   const finished = w.installs.filter((i) => i.user !== null).map((i) => i.homeAt ?? (i.user === null ? void 0 : firstTap.get(i.user))).filter((at) => at !== void 0);
   const chats = (w.data.chatTurns ?? []).filter((r) => w.ids.has(r.id)).map((r) => t4(r.at));
   const where = (i) => {
-    if (i.user && sets.hasUsed.has(i.user)) return { where: "Used a reply", tone: "good" };
+    if (i.user && sets.hasUsed.has(i.user)) return { where: "Put a reply in a chat", tone: "good" };
     if (i.user && sets.gotReply.has(i.user)) return { where: "Got a reply, didn\u2019t use it yet", tone: "plain" };
     if (i.user && sets.hasTapped.has(i.user)) return { where: "Tapped the bubble, no reply yet", tone: "plain" };
     if (i.homeAt !== null) return { where: "Finished setup, hasn\u2019t tapped the bubble", tone: "plain" };
     const last = i.screens[i.screens.length - 1];
     if (!last) return { where: i.user ? "Signed in" : "Opened the app", tone: "plain" };
-    return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at \u201C${screenName(last.screen)}\u201D`, tone: "plain" } : { where: `Stopped at \u201C${screenName(last.screen)}\u201D`, tone: "bad" };
+    return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at \u201C${screenName(last.screen)}\u201D`, tone: "plain" } : { where: `Stopped at \u201C${screenName(stoppedAt(i))}\u201D`, tone: "bad" };
   };
   const chartOf = (from, to, step, visits, fresh) => {
     const first = step === DAY2 && Number.isFinite(started) ? Math.max(from, dayStart(istDay(started))) : from;
@@ -867,6 +914,8 @@ function overviews(w, sets, moments) {
       active: { now: who(from, to), before: known ? who(bFrom, bTo) : null },
       taps: count(w.visits.map((v) => v.start)),
       used: count(w.visits.filter((v) => v.used).map((v) => v.start)),
+      sent: count(w.visits.filter((v) => v.sent === "keefie").map((v) => v.start)),
+      ownWords: visits.filter((v) => v.sent === "own").length,
       chats: count(chats),
       failed: count(w.visits.filter((v) => v.result === "failed").map((v) => v.start)),
       limited: visits.filter((v) => v.result === "failed" && v.reason === "limit").length,
@@ -894,7 +943,7 @@ function overviews(w, sets, moments) {
   };
 }
 var appName = (v) => v.app ? ` in ${appLabel(v.app)}` : "";
-var visitText = (v) => v.used ? `Used a reply${appName(v)}` : v.result === "failed" ? `Reply failed${appName(v)}: ${failName(v.reason ?? "server").toLowerCase()}` : v.result === "reply" ? `Got a reply${appName(v)}, didn\u2019t use it` : `Tapped the bubble${appName(v)}, no reply`;
+var visitText = (v) => v.used ? `${v.sent === "keefie" ? "Sent a reply" : "Put a reply"}${appName(v) || " in the chat"}${v.sent === "own" ? ", then sent their own words" : ""}` : v.result === "failed" ? `Reply failed${appName(v)}: ${failName(v.reason ?? "server").toLowerCase()}` : v.result === "reply" ? `Got a reply${appName(v)}, didn\u2019t use it` : `Tapped the bubble${appName(v)}, no reply`;
 var AWAY_MS = 5 * 6e4;
 function timeline(w, id, install, visits, phone, turns) {
   const items = [];
@@ -981,7 +1030,7 @@ function users(w) {
       times: month.length,
       usedDays: uniq(month, (v) => String(istDay(v.start))),
       used: month.filter((v) => v.used).length,
-      inserted: month.filter((v) => v.inserted).length,
+      sent: month.filter((v) => v.sent === "keefie").length,
       app: app ? appLabel(app) : null,
       lastTapAt: visits.length ? new Date(visits[visits.length - 1].start).toISOString() : null
     };
@@ -1012,6 +1061,7 @@ function signals(w, week) {
     feedError: Boolean(w.data.sources.backendError || w.data.sources.ledgerError),
     screens: week.screens,
     phones: week.phones,
+    setup: { started: week.started, left: week.screens.reduce((n, s) => n + s.stopped, 0), because: week.because },
     login: { people: uniq([...bad, ...good], (e) => e.install), tries: goodCount + bad.length, failed: bad.length },
     taps: {
       when: taps === todayVisits ? "today" : "in the last 7 days",
@@ -1136,6 +1186,7 @@ function computePerson(data, id, now = Date.now()) {
     times: month.length,
     perDayUsed: avg(month.length, uniq(month, (v) => String(istDay(v.start)))),
     used: month.filter((v) => v.used).length,
+    sent: month.filter((v) => v.sent === "keefie").length,
     app: app ? appLabel(app) : null,
     mood: top(month.flatMap((v) => v.moods)),
     writesTo: to ? WRITES_TO[to] ?? to : null,

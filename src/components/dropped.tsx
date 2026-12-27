@@ -21,7 +21,7 @@ export function DroppedDialog({ d, screen, setScreen, openUser, onClose }: { d: 
         {stops.map((s) => <button type="button" key={s.screen} aria-pressed={s.screen === screen} onClick={() => setScreen(s.screen)}>{s.name} {int(s.stopped)}</button>)}
       </div>
       <ul className="gone">
-        <li className="hd" aria-hidden="true"><span>Who</span><span>Left on screen</span><span>Why</span></li>
+        <li className="hd" aria-hidden="true"><span>Who</span><span>Stopped at</span><span>Why</span></li>
         {list.map((p) => (
           <li key={p.key}>
             <span>
@@ -29,7 +29,7 @@ export function DroppedDialog({ d, screen, setScreen, openUser, onClose }: { d: 
               <small>{p.phone ?? 'Phone not known'}{p.version && ` · app ${p.version}`}</small>
               <small>{istTime(p.at)}</small>
             </span>
-            <span><b>{p.where}</b>{p.ms !== null && <small>Spent {howLong(p.ms)} there</small>}{p.far && <small>Had got to “{p.far}”</small>}</span>
+            <span><b>{p.where}</b>{p.ms !== null && <small>Spent {howLong(p.ms)} there</small>}{p.last && <small>Then went back to “{p.last}” and left</small>}</span>
             <span className={p.sure ? 'sure' : ''}>{p.why}</span>
           </li>
         ))}

@@ -131,7 +131,7 @@ export function describeLive(r: LiveRow): { text: string; tone: 'good' | 'bad' |
     case 'overlay_copied':
       return { text: `copied a reply${inApp(r.app)}`, tone: 'good' };
     case 'overlay_inserted':
-      return { text: `used a reply${inApp(r.app)}`, tone: 'good' };
+      return { text: `put a reply${inApp(r.app) || ' in the chat'}`, tone: 'good' };
     case 'app_event': {
       if (r.event === 'onboarding_step') return r.screen && r.screen !== 'Home' ? { text: `is on “${screenName(r.screen)}”`, tone: 'plain' } : null;
       const text = r.event ? APP_EVENT_TEXT[r.event] : undefined;

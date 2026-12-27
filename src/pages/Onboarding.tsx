@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { CHECKPOINTS } from '../../server/screens';
+import { CHECKPOINTS, OLD_APP } from '../../server/screens';
 import { DroppedDialog } from '../components/dropped';
 import { Bars, Empty, Head, type PageProps } from '../components/parts';
 import { howLong, int, plural, share } from '../format';
@@ -66,9 +66,9 @@ export function OnboardingPage(props: PageProps) {
                 const { dropped, wentOn } = dropOf(s.stopped, s.reached);
                 return (
                   <Fragment key={s.screen}>
-                    {(i === 0 || s.checkpoint !== steps[i - 1].checkpoint) && <div className="cp">{s.checkpoint ? `${s.checkpoint}. ${CHECKPOINTS[s.checkpoint]}` : 'Screens from older apps'}</div>}
+                    {(i === 0 || s.checkpoint !== steps[i - 1].checkpoint) && <div className="cp">{s.checkpoint ? `${s.checkpoint}. ${CHECKPOINTS[s.checkpoint]}` : 'Older app'}</div>}
                     <div className={`step ${s.big ? 'big' : ''}`}>
-                      <span className="name">{s.name}{s.some && <small>Not everyone sees this</small>}</span>
+                      <span className="name">{s.name}{s.some && <small>Not everyone sees this</small>}{s.screen === OLD_APP && <small>Apps before 1.3.6 asked other things</small>}</span>
                       <span className="track" aria-hidden="true"><i className="in" style={{ width: part(s.left) }} />{!s.end && s.stopped > 0 && <i className="out" style={{ width: part(s.stopped) }} />}</span>
                       <span data-l="Reached">{int(s.reached)}</span>
                       <span data-l="Went on">{s.end ? 'Finished' : wentOn}</span>
@@ -80,7 +80,7 @@ export function OnboardingPage(props: PageProps) {
                 );
               })}
             </div>
-            <p className="note">“Dropped” is about one screen. “Total drop-off” adds up everyone lost so far. Some people skip screens, for example when they already have an account, so “Reached” can go up again.</p>
+            <p className="note">“Dropped” counts people at the screen that stopped them, even if they pressed back before leaving. “Total drop-off” adds up everyone lost so far. Some people skip screens, for example when they already have an account, so “Reached” can go up again.</p>
           </>
         )}
       </section>

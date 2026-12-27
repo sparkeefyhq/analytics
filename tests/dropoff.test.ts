@@ -25,6 +25,10 @@ test('why someone left: only what the app recorded', () => {
   assert.equal(perm('accessibility_permission_cta_clicked', 'accessibility_settings_opened'), 'Opened Android settings and never came back');
   assert.equal(perm('accessibility_permission_granted'), 'Left the app here. No problem was recorded');
 
-  assert.deepEqual(why(['Welcome', 'MeetKeefie', 'TryKeefie'], 'Welcome'), ['Went back from “Try Keefie” and left', 'TryKeefie', true]);
+  // Had been past it, came back to it, tried again and failed: that is why they left.
+  assert.equal(why(['Permissions', 'YourAvatar'], 'YourName', e('screen_viewed', 'YourAvatar'), e('accessibility_permission_not_granted', 'Permissions'))[0], 'Opened Android settings, but didn’t turn accessibility on');
+  assert.equal(why(['Permissions', 'YourAvatar'], 'YourName', e('accessibility_permission_not_granted', 'Permissions'), e('screen_viewed', 'YourAvatar'))[0], 'Went back and left. No problem was recorded');
+
+  assert.deepEqual(why(['Welcome', 'MeetKeefie', 'TryKeefie'], 'Welcome'), ['Went back and left. No problem was recorded', 'TryKeefie', false]);
   assert.deepEqual(why(['Welcome'], 'Welcome'), ['Left the app here. No problem was recorded', 'Welcome', false]);
 });

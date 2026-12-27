@@ -5,7 +5,7 @@ import { computeBoard, computePerson } from '../server/board';
 import { applyCountFrom } from '../server/count-from';
 import { assemble, classOf, withLedger } from '../server/dataset';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
-import { startedFresh } from '../server/phones';
+import { notNew, startedFresh } from '../server/phones';
 import { findProblems, type Signals } from '../server/problems';
 import { pickJoined, rate, rateBetween, readyOn, rowsOf } from '../src/returns';
 
@@ -117,7 +117,7 @@ test('Today: everything about one period, with nothing to compare when counting 
   assert.deepEqual(o.day.path.map((s) => s.n), [3, 1, 0, 0, 0, 0, 0]);
   assert.deepEqual(o.week.newPeople.map((p) => [p.name, p.phone, p.where, p.tone]), [
     [null, 'Vivo', 'In setup now, at “Turn on accessibility”', 'plain'], ['Chi', 'Samsung', 'Stopped at “Turn on notifications”', 'bad'], [null, 'Vivo', 'Stopped at “Turn on accessibility”', 'bad'],
-    ['Bo', 'Xiaomi', 'Tapped the bubble, no reply yet', 'plain'], ['Asha', 'Samsung', 'Used a reply', 'good'],
+    ['Bo', 'Xiaomi', 'Tapped the bubble, no reply yet', 'plain'], ['Asha', 'Samsung', 'Put a reply in a chat', 'good'],
   ]);
 });
 
@@ -158,7 +158,7 @@ test('Onboarding: reached, stopped and time per screen; someone still on a scree
   assert.deepEqual(o.phones, [{ maker: 'Samsung', reached: 2, on: 1 }, { maker: 'Vivo', reached: 2, on: 0 }, { maker: 'Xiaomi', reached: 1, on: 0 }]);
   assert.deepEqual(o.sources, [{ name: 'Not known', installs: 4, finished: 1 }, { name: 'Creator: link a', installs: 1, finished: 1 }]);
   assert.equal(board().onboarding.day.started, 3);
-  assert.deepEqual(o.dropped.map((p) => [p.name, p.id, p.phone, p.where, p.far, p.why, p.ms]), [
+  assert.deepEqual(o.dropped.map((p) => [p.name, p.id, p.phone, p.where, p.last, p.why, p.ms]), [
     ['Chi', CHI, 'Samsung', 'Turn on notifications', null, 'Left the app here. No problem was recorded', null],
     [null, null, 'Vivo', 'Turn on accessibility', null, 'Never tapped Enable for accessibility', null],
   ]);
@@ -206,7 +206,7 @@ test('one person: their steps in order, never what they wrote', () => {
   const text = p.timeline.map((x) => x.text);
   assert.equal(text[0], 'Installed Keefie (Creator: link a)');
   assert.ok(text.indexOf('Turned on accessibility') < text.indexOf('Finished setup'));
-  assert.ok(text.includes('Used a reply in WhatsApp (answered in 1.5s)'));
+  assert.ok(text.includes('Put a reply in WhatsApp (answered in 1.5s)'));
   assert.equal(computePerson(load(), id(9), NOW), null);
 });
 
@@ -263,6 +263,19 @@ test('someone with an iPhone and an Android phone still counts, and so does a re
   assert.ok(b.users.some((u) => u.name === 'Asha'));
 });
 
+test('someone who installs Keefie again within minutes is one person', () => {
+  const s = (install: string, at: string, event: string, model: string | null, id: string | null = null) => ({ install, id, ts: day2(at), event, screen: null, d: model ? { device_model: model, os_version: '35' } : {} });
+  const rows = [
+    s('a', '09:00', 'first_open', 'V1'), s('a', '09:02', 'screen_viewed', 'V1'), s('b', '09:06', 'first_open', 'V1', ASHA), // again after 4 minutes
+    s('c', '10:00', 'first_open', 'V2'), s('d', '10:06', 'first_open', 'V2'), // 6 minutes: someone else
+    s('e', '11:00', 'first_open', 'V3'), s('e', '11:05', 'screen_viewed', 'V3'), s('f', '11:03', 'first_open', 'V3'), // both in use at once: two phones
+    s('g', '12:00', 'first_open', null), s('h', '12:01', 'first_open', null), // phone not known
+    s('i', '13:00', 'first_open', 'V4', BO), s('j', '13:02', 'first_open', 'V4'), // the first one has an account
+  ];
+  assert.deepEqual([...notNew(rows)], ['a']);
+  assert.deepEqual([...notNew([{ ...s('x', '09:00', 'first_open', null), ts: '2026-12-23T17:25:59.400Z' }])], ['x']); // listed by hand
+});
+
 test('a wiped phone of ours that never signed in is ours; the same model on another day is a person', () => {
   const galaxy = { device_model: 'SM-A528B', os_version: '34' };
   const more = (phone: Phone) => {
@@ -283,6 +296,21 @@ test('a reply Keefie turned down is not "the server was waking up"', () => {
     phone: [{ id: BO, install: 'ib', ts: at, event: 'overlay_reply_failed', team: false, version: '1.3.7', screen: null, permission: null, granted: null, d: { panel: 'p', reason } }],
   })[0].reason;
   assert.deepEqual([tap('sleeping', 'failed'), tap('sleeping', null), tap('offline', 'failed'), tap('sleeping', 'limit_reached')], ['server', 'sleeping', 'offline', 'limit']);
+});
+
+test('put in a chat is not sent: sent only when it was seen, and never for a reply nobody took', () => {
+  const at = (s: number) => new Date(Date.parse(day2('09:30')) + s * 1000).toISOString();
+  const tap = (...rows: [string, string?][]) => {
+    const [v] = buildVisits({ sessions: [], phone: [], overlay: rows.map(([action, sentOutcome], i) => ({ id: BO, ts: at(i), action, status: action === 'draft' ? 'ok' : '', app: 'com.whatsapp', latency: null, cost: null, panel: 'p', ...(sentOutcome ? { sentOutcome } : {}) })) });
+    return [v.used, v.sent];
+  };
+  assert.deepEqual(tap(['draft'], ['inserted']), [true, null]);
+  assert.deepEqual(tap(['draft'], ['inserted'], ['sent', 'as_is']), [true, 'keefie']);
+  assert.deepEqual(tap(['draft'], ['copied'], ['sent', 'edited']), [true, 'keefie']);
+  assert.deepEqual(tap(['draft'], ['inserted'], ['sent', 'own']), [true, 'own']);
+  assert.deepEqual(tap(['draft'], ['inserted'], ['sent', 'own'], ['sent', 'as_is']), [true, 'keefie']);
+  assert.deepEqual(tap(['draft'], ['inserted'], ['sent', 'as_is'], ['sent', 'own']), [true, 'keefie']);
+  assert.deepEqual(tap(['draft'], ['sent', 'as_is']), [false, null]);
 });
 
 test('coming back to Home inside the app is not opening the app again', () => {
@@ -345,6 +373,7 @@ test('signing out and in again, or reinstalling with an old account, is not a ne
 
 const calm: Signals = {
   silentMin: 1, daytime: true, activeWeek: 100, feedError: false, screens: [], phones: [], login: { people: 0, tries: 0, failed: 0 },
+  setup: { started: 0, left: 0, because: { accessibility: 0, login: 0, back: 0 } },
   taps: { when: 'today', people: 0, taps: 0, failed: 0, topReason: null, before: null }, speed: { when: 'in the last 24 hours', people: 0, p95: null, p50: null }, use: { people: 0, used: 0, first: 0 },
 };
 const levels = (s: Partial<Signals>) => findProblems({ ...calm, ...s }).map((p) => `${p.key} ${p.level}`);
@@ -355,6 +384,10 @@ test('problems: the agreed limits, and never on fewer than 20 people', () => {
   assert.deepEqual([levels(taps(20, 3)), levels(taps(20, 4)), levels(taps(20, 9)), levels(taps(19, 50))], [[], ['fail watch'], ['fail fix'], []]);
   const stop = (reached: number, stopped: number) => ({ screens: [{ screen: 'Permissions', name: 'Turn on accessibility', reached, stopped, ms: 48_000 }] });
   assert.deepEqual([levels(stop(100, 15)), levels(stop(100, 16)), levels(stop(100, 26)), levels(stop(19, 19))], [[], ['stop:Permissions watch'], ['stop:Permissions fix'], []]);
+  const setup = (started: number, left: number) => ({ setup: { started, left, because: { accessibility: 6, login: 1, back: 3 } } });
+  assert.deepEqual([levels(setup(9, 9)), levels(setup(10, 3)), levels(setup(10, 4)), levels(setup(18, 11))], [[], [], ['setup watch'], ['setup fix']]);
+  assert.equal(findProblems({ ...calm, ...setup(18, 11) })[0].title, '61% of new people leave before they finish setup');
+  assert.equal(findProblems({ ...calm, ...setup(18, 11) })[0].see, '11 of 18 people in the last 7 days. 6 never turned on accessibility, 3 went back out, 1 got stuck at login.');
   const speed = (p95: number) => ({ speed: { ...calm.speed, people: 20, p95, p50: 1500 } });
   assert.deepEqual([levels(speed(3000)), levels(speed(3100)), levels(speed(6100))], [[], ['slow watch'], ['slow fix']]);
   const login = (failed: number) => ({ login: { people: 50, tries: 100, failed } });

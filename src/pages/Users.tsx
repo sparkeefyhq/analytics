@@ -4,8 +4,8 @@ import { Empty, Head, Skel, Tag, type PageProps } from '../components/parts';
 import { ago, downloadCsv, int, istTime, one, plural } from '../format';
 
 const STAGES: [Stage, string, 'fix' | 'watch' | 'pur' | 'good'][] = [
-  ['setup', 'Stuck in setup', 'fix'], ['nobubble', 'Never tapped the bubble', 'watch'], ['noreply', 'Tried it, never used a reply', 'watch'],
-  ['once', 'Used a reply on one day', 'pur'], ['regular', 'Using it again and again', 'good'],
+  ['setup', 'Stuck in setup', 'fix'], ['nobubble', 'Never tapped the bubble', 'watch'], ['noreply', 'Tried it, never put a reply in a chat', 'watch'],
+  ['once', 'Put a reply in a chat on one day', 'pur'], ['regular', 'Using it again and again', 'good'],
 ];
 const stageOf = (s: Stage) => STAGES.find(([k]) => k === s)!;
 const PAGE = 50;
@@ -17,8 +17,8 @@ export function UsersPage({ data, openUser }: PageProps) {
   const term = find.trim().toLowerCase();
   const rows = data.users.filter((u) => (stage === 'all' || u.stage === stage) && (!term || (u.name ?? '').toLowerCase().includes(term) || u.id === term));
   const download = () => downloadCsv(`keefie-users-${new Date().toISOString().slice(0, 10)}.csv`, [
-    ['Name', 'Id', 'Joined', 'Where they are', 'Last thing they did', 'Last seen', 'Bubble taps (30 days)', 'Days used (30 days)', 'Replies used (30 days)', 'Main app'],
-    ...rows.map((u) => [u.name, u.id, u.joinedAt, stageOf(u.stage)[1], u.last, u.lastAt, u.times, u.usedDays, u.used, u.app]),
+    ['Name', 'Id', 'Joined', 'Where they are', 'Last thing they did', 'Last seen', 'Bubble taps (30 days)', 'Days used (30 days)', 'Put in chat (30 days)', 'Sent for sure (30 days)', 'Main app'],
+    ...rows.map((u) => [u.name, u.id, u.joinedAt, stageOf(u.stage)[1], u.last, u.lastAt, u.times, u.usedDays, u.used, u.sent, u.app]),
   ]);
   return (
     <>
@@ -100,7 +100,8 @@ export function PersonDialog({ id, onClose, onSignedOut }: { id: string; onClose
               <div className="use sm">
                 <div><b>{int(p.times)}</b><span>times in 30 days</span></div>
                 <div><b>{one(p.perDayUsed)}</b><span>per day used</span></div>
-                <div><b>{int(p.used)}</b><span>replies used</span></div>
+                <div><b>{int(p.used)}</b><span>put in chat</span></div>
+                <div><b>{int(p.sent)}</b><span>sent for sure</span></div>
               </div>
               {facts && <p className="sub" style={{ marginTop: 12 }}>{facts}</p>}
             </>

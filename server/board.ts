@@ -7,7 +7,7 @@
 import { buildInstalls, type Install } from './installs';
 import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
-import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE } from './screens';
+import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE, setupRow } from './screens';
 import type { Audience, Dataset, Sources } from './types';
 import { buildVisits, type Visit } from './visits';
 
@@ -46,7 +46,7 @@ export interface Each {
   usedBy: number;
 }
 export interface Overview {
-  installs: Compared; accounts: Compared; setup: Compared; active: Compared; taps: Compared; used: Compared; chats: Compared; failed: Compared;
+  installs: Compared; accounts: Compared; setup: Compared; active: Compared; taps: Compared; used: Compared; /** Put in a chat and seen being sent. */ sent: Compared; /** Put in a chat, but their own words were sent. */ ownWords: number; chats: Compared; failed: Compared;
   /** Of the failed taps, how many were stopped by the usage limit: nothing broke. */
   limited: number;
   /** Usual wait for a reply. */
@@ -69,11 +69,12 @@ export interface Dropped {
   key: string; id: string | null; name: string | null; phone: string | null; version: string | null;
   /** When they were last seen. */
   at: string;
+  /** The screen that stopped them. */
   screen: string; where: string;
-  /** The furthest screen they saw, when it is not the one they left on. */
-  far: string | null;
+  /** The screen they were on when they left, when they had gone back from there. */
+  last: string | null;
   why: string; sure: boolean;
-  /** How long they were on the screen they left on. null = not measured. */
+  /** How long they were on the screen that stopped them. null = not measured. */
   ms: number | null;
 }
 export interface OnboardingBoard {
@@ -88,6 +89,8 @@ export interface OnboardingBoard {
   sources: { name: string; installs: number; finished: number }[];
   /** Everyone counted in `stopped`, newest first, up to DROPPED_MAX. */
   dropped: Dropped[];
+  /** Of everyone who left: how many never got accessibility on, could not log in, or went back out. */
+  because: { accessibility: number; login: number; back: number };
 }
 export interface OverlayBoard {
   taps: number;
@@ -96,7 +99,10 @@ export interface OverlayBoard {
   noAnswer: number;
   closed: number;
   replies: number;
+  /** Put in the chat box, or copied. Not the same as sent. */
   used: number;
+  sent: number;
+  ownWords: number;
   first: number;
   inserted: number;
   copied: number;
@@ -135,7 +141,7 @@ export interface BoardUser {
   times: number;
   usedDays: number;
   used: number;
-  inserted: number;
+  sent: number;
   app: string | null;
   lastTapAt: string | null;
 }
@@ -242,6 +248,12 @@ function world(data: Dataset, audience: Audience, version: string, now: number):
   return { data, now, today: istDay(now), ids, people, joinedAt: new Map(people.map((p) => [p.id, p.signupAt])), installs, visits: buildVisits(mine), phone: mine.phone, active };
 }
 
+/**
+ * The screen that stopped someone. Many people press back a few times before they leave, so the last screen they saw is
+ * not it: it is the furthest one they got to, or accessibility when that is what they could not or would not do.
+ */
+const stoppedAt = (i: Install) => (i.left?.about === 'accessibility' ? 'Permissions' : i.left?.far ?? i.screens[i.screens.length - 1].screen);
+
 function onboarding(w: World, from: number): OnboardingBoard {
   const list = w.installs.filter((i) => i.at >= from && i.screens.length > 0);
   const rows = new Map<string, { reached: number; stopped: number; ms: number[] }>();
@@ -254,20 +266,18 @@ function onboarding(w: World, from: number): OnboardingBoard {
   let finished = 0;
   const gone: Install[] = [];
   for (const i of list) {
-    for (const s of i.screens) {
-      if (s.screen === 'Home') continue;
-      row(s.screen).reached += 1;
-      if (s.ms > 0) row(s.screen).ms.push(s.ms);
-    }
+    for (const s of new Set(i.screens.map((x) => setupRow(x.screen)))) if (s !== 'Home') row(s).reached += 1;
+    for (const s of i.screens) if (s.screen !== 'Home' && s.ms > 0) row(setupRow(s.screen)).ms.push(s.ms);
     if (done(i)) {
       finished += 1;
       row('Home').reached += 1;
     } else if (w.now - i.lastAt < STILL_GOING_MS) stillGoing += 1;
     else {
-      row(i.screens[i.screens.length - 1].screen).stopped += 1;
+      row(setupRow(stoppedAt(i))).stopped += 1;
       gone.push(i);
     }
   }
+  const about = (x: string) => gone.filter((i) => i.left?.about === x).length;
   const phones = new Map<string, { reached: number; on: number }>();
   for (const i of list) {
     if (!i.maker || !i.screens.some((s) => s.screen === 'Permissions')) continue;
@@ -291,13 +301,16 @@ function onboarding(w: World, from: number): OnboardingBoard {
       .map(([screen, r]) => ({ screen, name: screenName(screen), checkpoint: checkpointOf(screen), reached: r.reached, stopped: r.stopped, ms: quantile(r.ms, 0.5), some: SOME_PEOPLE.has(screen) })),
     phones: [...phones.entries()].map(([maker, p]) => ({ maker, ...p })).sort((a, b) => b.reached - a.reached),
     sources: [...sources.entries()].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.installs - a.installs),
+    because: { accessibility: about('accessibility'), login: about('login'), back: about('back') },
     dropped: gone.sort((a, b) => b.lastAt - a.lastAt).slice(0, DROPPED_MAX).map((i) => {
       const last = i.screens[i.screens.length - 1];
+      const stop = stoppedAt(i);
+      const ms = i.screens.find((s) => s.screen === stop)?.ms ?? 0;
       return {
         key: i.key, id: i.user, name: i.user ? names.get(i.user) ?? null : null, phone: phoneName(i.maker, i.model), version: i.version,
-        at: new Date(i.lastAt).toISOString(), screen: last.screen, where: screenName(last.screen),
-        far: i.left && i.left.far !== last.screen ? screenName(i.left.far) : null,
-        why: i.left?.why ?? 'Left the app here. No problem was recorded', sure: i.left?.sure ?? false, ms: last.ms > 0 ? last.ms : null,
+        at: new Date(i.lastAt).toISOString(), screen: setupRow(stop), where: screenName(stop),
+        last: stop !== last.screen ? screenName(last.screen) : null,
+        why: i.left?.why ?? 'Left the app here. No problem was recorded', sure: i.left?.sure ?? false, ms: ms > 0 ? ms : null,
       };
     }),
   };
@@ -321,7 +334,7 @@ function overlay(w: World, from: number, requests: ReturnType<typeof buildReques
   return {
     taps: v.length, people: uniq(v, (x) => x.id),
     failed: count((x) => x.result === 'failed'), noAnswer: count((x) => x.result === 'no_answer'), closed: count((x) => x.result === 'closed'), replies: count((x) => x.result === 'reply'),
-    used: count((x) => x.used), first: count((x) => x.used && x.first), inserted: count((x) => x.inserted), copied: count((x) => x.copied && !x.inserted),
+    used: count((x) => x.used), sent: count((x) => x.sent === 'keefie'), ownWords: count((x) => x.sent === 'own'), first: count((x) => x.used && x.first), inserted: count((x) => x.inserted), copied: count((x) => x.copied && !x.inserted),
     touches: touches.length ? touches.reduce((a, b) => a + b, 0) / touches.length : null,
     p50: quantile(waits(v), 0.5), p95: quantile(waits(v), 0.95),
     costPerReply: avg(total, paid.filter((r) => r.ok).length), costTotal: total,
@@ -395,7 +408,7 @@ function pathOf(p0: Install[], { hasTapped, gotReply, hasUsed, useDays }: Sets) 
   const p4 = p3.filter((i) => gotReply.has(i.user!));
   const p5 = p4.filter((i) => hasUsed.has(i.user!));
   const p6 = p5.filter((i) => (useDays.get(i.user!)?.size ?? 0) > 1);
-  return ([['installed', 'Installed', p0], ['signed', 'Signed in', p1], ['setup', 'Finished setup', p2], ['tapped', 'Tapped the bubble', p3], ['reply', 'Got a reply', p4], ['used', 'Used a reply', p5], ['again', 'Used it again another day', p6]] as [string, string, Install[]][])
+  return ([['installed', 'Installed', p0], ['signed', 'Signed in', p1], ['setup', 'Finished setup', p2], ['tapped', 'Tapped the bubble', p3], ['reply', 'Got a reply', p4], ['used', 'Put a reply in a chat', p5], ['again', 'Used it again another day', p6]] as [string, string, Install[]][])
     .map(([key, label, l]) => ({ key, label, n: l.length }));
 }
 
@@ -430,13 +443,13 @@ function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]):
   const finished = w.installs.filter((i) => i.user !== null).map((i) => i.homeAt ?? (i.user === null ? undefined : firstTap.get(i.user))).filter((at): at is number => at !== undefined);
   const chats = (w.data.chatTurns ?? []).filter((r) => w.ids.has(r.id)).map((r) => t(r.at));
   const where = (i: Install): Pick<NewPerson, 'where' | 'tone'> => {
-    if (i.user && sets.hasUsed.has(i.user)) return { where: 'Used a reply', tone: 'good' };
+    if (i.user && sets.hasUsed.has(i.user)) return { where: 'Put a reply in a chat', tone: 'good' };
     if (i.user && sets.gotReply.has(i.user)) return { where: 'Got a reply, didn’t use it yet', tone: 'plain' };
     if (i.user && sets.hasTapped.has(i.user)) return { where: 'Tapped the bubble, no reply yet', tone: 'plain' };
     if (i.homeAt !== null) return { where: 'Finished setup, hasn’t tapped the bubble', tone: 'plain' };
     const last = i.screens[i.screens.length - 1];
     if (!last) return { where: i.user ? 'Signed in' : 'Opened the app', tone: 'plain' };
-    return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at “${screenName(last.screen)}”`, tone: 'plain' } : { where: `Stopped at “${screenName(last.screen)}”`, tone: 'bad' };
+    return w.now - i.lastAt < STILL_GOING_MS ? { where: `In setup now, at “${screenName(last.screen)}”`, tone: 'plain' } : { where: `Stopped at “${screenName(stoppedAt(i))}”`, tone: 'bad' };
   };
   /** One bar per hour of a day, or per day; nothing after now, nothing before counting started. */
   const chartOf = (from: number, to: number, step: number, visits: Visit[], fresh: Install[]) => {
@@ -460,6 +473,7 @@ function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]):
       installs: count(w.installs.map((i) => i.at)), accounts: count(joins), setup: count(finished),
       active: { now: who(from, to), before: known ? who(bFrom, bTo) : null },
       taps: count(w.visits.map((v) => v.start)), used: count(w.visits.filter((v) => v.used).map((v) => v.start)),
+      sent: count(w.visits.filter((v) => v.sent === 'keefie').map((v) => v.start)), ownWords: visits.filter((v) => v.sent === 'own').length,
       chats: count(chats), failed: count(w.visits.filter((v) => v.result === 'failed').map((v) => v.start)),
       limited: visits.filter((v) => v.result === 'failed' && v.reason === 'limit').length,
       p50: quantile(waits(visits), 0.5),
@@ -483,7 +497,7 @@ function overviews(w: World, sets: Sets, moments: { id: string; at: number }[]):
 
 const appName = (v: Visit) => (v.app ? ` in ${appLabel(v.app)}` : '');
 const visitText = (v: Visit) =>
-  v.used ? `Used a reply${appName(v)}`
+  v.used ? `${v.sent === 'keefie' ? 'Sent a reply' : 'Put a reply'}${appName(v) || ' in the chat'}${v.sent === 'own' ? ', then sent their own words' : ''}`
     : v.result === 'failed' ? `Reply failed${appName(v)}: ${failName(v.reason ?? 'server').toLowerCase()}`
       : v.result === 'reply' ? `Got a reply${appName(v)}, didn’t use it` : `Tapped the bubble${appName(v)}, no reply`;
 
@@ -575,7 +589,7 @@ function users(w: World): { list: BoardUser[]; useDays: Map<string, Set<number>>
       lastAt: stuckOn && install ? new Date(install.lastAt).toISOString() : newest?.at ?? null,
       days: Array.from({ length: 7 }, (_, i) => days?.get(w.today - 6 + i) ?? 0),
       joinedAt: p.signupAt,
-      times: month.length, usedDays: uniq(month, (v) => String(istDay(v.start))), used: month.filter((v) => v.used).length, inserted: month.filter((v) => v.inserted).length,
+      times: month.length, usedDays: uniq(month, (v) => String(istDay(v.start))), used: month.filter((v) => v.used).length, sent: month.filter((v) => v.sent === 'keefie').length,
       app: app ? appLabel(app) : null, lastTapAt: visits.length ? new Date(visits[visits.length - 1].start).toISOString() : null,
     };
   });
@@ -606,6 +620,7 @@ function signals(w: World, week: OnboardingBoard): Signals {
     activeWeek: activeBetween(w, w.today - 6, w.today),
     feedError: Boolean(w.data.sources.backendError || w.data.sources.ledgerError),
     screens: week.screens, phones: week.phones,
+    setup: { started: week.started, left: week.screens.reduce((n, s) => n + s.stopped, 0), because: week.because },
     login: { people: uniq([...bad, ...good], (e) => e.install), tries: goodCount + bad.length, failed: bad.length },
     taps: {
       when: taps === todayVisits ? 'today' : 'in the last 7 days', people: uniq(taps, (v) => v.id), taps: taps.length, failed: failed(taps).length,
@@ -708,6 +723,7 @@ export interface PersonBoard {
   times: number;
   perDayUsed: number | null;
   used: number;
+  sent: number;
   app: string | null;
   mood: string | null;
   writesTo: string | null;
@@ -738,7 +754,7 @@ export function computePerson(data: Dataset, id: string, now = Date.now()): Pers
     // The phone they use now; after a change of phone, not the one they first installed on.
     phone: device ? [makerName(String(device.d.device_maker)), typeof device.d.device_model === 'string' ? device.d.device_model.replaceAll('_', ' ') : ''].filter(Boolean).join(' ') : null,
     version: data.versions.find((v) => v.id === id)?.version ?? null,
-    times: month.length, perDayUsed: avg(month.length, uniq(month, (v) => String(istDay(v.start)))), used: month.filter((v) => v.used).length,
+    times: month.length, perDayUsed: avg(month.length, uniq(month, (v) => String(istDay(v.start)))), used: month.filter((v) => v.used).length, sent: month.filter((v) => v.sent === 'keefie').length,
     app: app ? appLabel(app) : null, mood: top(month.flatMap((v) => v.moods)), writesTo: to ? WRITES_TO[to] ?? to : null,
     timeline: line.slice(-TIMELINE_MAX), earlier: Math.max(0, line.length - TIMELINE_MAX),
   };

@@ -26,7 +26,7 @@ test('live feed: plain words, and one line per thing that happened', () => {
   assert.equal(says({ kind: 'overlay_call' }), null);
   assert.equal(says({ kind: 'overlay_failed' }), null); // the reply's own row tells it
   assert.equal(says({ kind: 'overlay_draft', status: 'ok', latency: 1420, app: 'com.whatsapp' }), 'got a reply in WhatsApp after 1.4s');
-  assert.equal(says({ kind: 'overlay_inserted', app: 'com.whatsapp' }), 'used a reply in WhatsApp');
+  assert.equal(says({ kind: 'overlay_inserted', app: 'com.whatsapp' }), 'put a reply in WhatsApp');
   assert.equal(says({ kind: 'app_event', event: 'onboarding_step', screen: 'TryKeefie' }), 'is on “Try Keefie”');
   assert.equal(describeLive(row('b', REAL, at, { kind: 'overlay_draft', status: 'needs_target' }))?.tone, 'plain'); // asking which message is not a fault
   assert.equal(describeLive(row('c', REAL, at, { kind: 'overlay_draft', status: 'failed' }))?.tone, 'bad');

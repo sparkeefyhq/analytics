@@ -40,6 +40,35 @@ export function ourWipedInstalls(rows: Row[], isTeam: (row: Row) => boolean): Se
   return new Set([...unnamed].filter(([, u]) => ours.get(u.phone)?.some((at) => at >= u.from - NEAR_MS && at <= u.to + NEAR_MS)).map(([install]) => install));
 }
 
+const FRESH_MS = 5 * 60_000;
+/**
+ * Installs that are not one more person, found by hand on 27 Dec 2026. Named by the second they first opened:
+ * a build from Play's internal track before that version was public; a first try, reinstalled 4 minutes later
+ * by someone who then got in (their app sent no phone model); and someone from before the start who came back.
+ */
+const NOT_NEW = new Set(['2026-12-22T23:07:59+05:30', '2026-12-23T22:55:59+05:30', '2026-12-24T19:55:19+05:30'].map((at) => Date.parse(at) / 1000));
+
+/**
+ * Someone who removes Keefie and installs it again is one person. Without an account the phone is all there is to go
+ * on: the same model on the same Android opens Keefie for the first time within 5 minutes of the old install's last
+ * sign of life. The old one is not counted. Also returns the installs listed above.
+ */
+export function notNew(rows: Seen[]): Set<string> {
+  const installs = new Map<string, { phone: string | null; id: string | null; open: number | null; last: number }>();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = installs.get(r.install) ?? installs.set(r.install, { phone: null, id: null, open: null, last: at }).get(r.install)!;
+    if (typeof r.d.device_model === 'string') p.phone ??= `${r.d.device_model.toLowerCase()}|${String(r.d.os_version ?? '')}`;
+    p.id ??= r.id;
+    p.last = Math.max(p.last, at);
+    if (r.event === 'first_open') p.open = Math.min(p.open ?? at, at);
+  }
+  const opened = new Map<string, number[]>();
+  for (const p of installs.values()) if (p.phone && p.open !== null) (opened.get(p.phone) ?? opened.set(p.phone, []).get(p.phone)!).push(p.open);
+  return new Set([...installs].filter(([, p]) => !p.id && p.open !== null
+    && (NOT_NEW.has(Math.floor(p.open / 1000)) || (p.phone !== null && opened.get(p.phone)!.some((at) => at > p.last && at - p.last <= FRESH_MS)))).map(([install]) => install));
+}
+
 type Seen = { install: string; id: string | null; ts: string; event: string; screen: string | null; d: Details };
 const START_OVER_MS = 30 * 60_000;
 
