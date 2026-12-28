@@ -654,12 +654,19 @@ var USERS_MAX = 5e3;
 var LOGIN_OK = /* @__PURE__ */ new Set(["login_completed", "signup_completed"]);
 var RETURN_DAYS = 30;
 var JOINED_DAYS = 90;
-function world(data, audience, version, now) {
+var NO_SOURCE = "Not known";
+var fromSource = (pick2, name) => pick2 === "all" || (pick2.startsWith("-") ? name !== pick2.slice(1) : name === pick2);
+function world(data, audience, version, now, source = "all") {
   const versionOf = new Map(data.versions.map((v) => [v.id, v.version]));
   const team = audience === "internal";
-  const people = data.people.filter((p) => p.team === team && (version === "all" || versionOf.get(p.id) === version));
+  const everyone = data.people.filter((p) => p.team === team && (version === "all" || versionOf.get(p.id) === version));
+  const all = new Set(everyone.map((p) => p.id));
+  const anySource = buildInstalls(data).filter((i) => i.team === team && (i.user ? all.has(i.user) : version === "all" || i.version === version));
+  const sourceNames = tally(anySource.map((i) => i.source ?? NO_SOURCE));
+  const sourceOf = new Map(anySource.filter((i) => i.user).map((i) => [i.user, i.source ?? NO_SOURCE]));
+  const people = everyone.filter((p) => fromSource(source, sourceOf.get(p.id) ?? NO_SOURCE));
   const ids = new Set(people.map((p) => p.id));
-  const installs = buildInstalls(data).filter((i) => i.team === team && (i.user ? ids.has(i.user) : version === "all" || i.version === version));
+  const installs = anySource.filter((i) => fromSource(source, i.source ?? NO_SOURCE));
   const mine = { overlay: data.overlay.filter((r) => ids.has(r.id)), sessions: data.sessions.filter((r) => ids.has(r.id)), phone: (data.phone ?? []).filter((r) => r.id !== null && ids.has(r.id)) };
   const active = /* @__PURE__ */ new Map();
   const mark = (id, day, level2) => {
@@ -679,7 +686,7 @@ function world(data, audience, version, now) {
   for (const r of data.chatTurns ?? []) exact(r.id, r.at, 1);
   for (const r of mine.phone) if (PRESENCE.has(r.event)) exact(r.id, r.ts, r.event === "overlay_opened" ? 2 : 1);
   for (const r of data.activity) if (ids.has(r.id) && !exactHours.has(`${r.id}|${Math.floor(t4(r.hour) / HOUR)}`)) mark(r.id, istDay(t4(r.hour)), r.surface === "overlay" ? 2 : 1);
-  return { data, now, today: istDay(now), ids, people, joinedAt: new Map(people.map((p) => [p.id, p.signupAt])), installs, visits: buildVisits(mine), phone: mine.phone, active };
+  return { data, now, today: istDay(now), ids, people, joinedAt: new Map(people.map((p) => [p.id, p.signupAt])), installs, sourceNames, visits: buildVisits(mine), phone: mine.phone, active };
 }
 var stoppedAt = (i) => i.left?.about === "accessibility" ? "Permissions" : i.left?.far ?? i.screens[i.screens.length - 1].screen;
 function onboarding(w, from) {
@@ -715,7 +722,8 @@ function onboarding(w, from) {
   const sources = /* @__PURE__ */ new Map();
   for (const i of w.installs) {
     if (i.at < from) continue;
-    const s = sources.get(i.source ?? "Not known") ?? sources.set(i.source ?? "Not known", { installs: 0, finished: 0 }).get(i.source ?? "Not known");
+    const name = i.source ?? NO_SOURCE;
+    const s = sources.get(name) ?? sources.set(name, { installs: 0, finished: 0 }).get(name);
     s.installs += 1;
     if (done(i)) s.finished += 1;
   }
@@ -1078,7 +1086,7 @@ function signals(w, week) {
   };
 }
 function computeBoard(data, pick2, now = Date.now()) {
-  const w = world(data, pick2.audience, pick2.version, now);
+  const w = world(data, pick2.audience, pick2.version, now, pick2.source);
   const day = dayStart(w.today);
   const weekFrom = dayStart(w.today - 6);
   const requests = buildRequests(data, w.ids);
@@ -1116,6 +1124,8 @@ function computeBoard(data, pick2, now = Date.now()) {
     },
     audience: pick2.audience,
     version: pick2.version,
+    source: pick2.source ?? "all",
+    sourceNames: w.sourceNames,
     countFrom: data.countFrom ?? null,
     versions: [...new Set(data.versions.map((v) => v.version).filter((v) => /^\d+(\.\d+)*$/.test(v)))].sort((a, b) => b.localeCompare(a, void 0, { numeric: true })),
     mainVersion: versionCounts[0]?.label ?? null,
@@ -2316,9 +2326,10 @@ async function handle(request) {
     if (!await getSession(request)) return json({ error: "Sign in required" }, 401);
     const audience = pick(url.searchParams.get("audience"), ["external", "internal"], "external");
     const version = /^(all|\d+(\.\d+){0,3})$/.test(url.searchParams.get("version") ?? "") ? url.searchParams.get("version") : "all";
+    const source = (url.searchParams.get("source") || "all").slice(0, 100);
     try {
       const data = await getDataset(config());
-      const body = computeBoard(data, { audience, version });
+      const body = computeBoard(data, { audience, version, source });
       await Promise.race([checkTruth(config(), data), new Promise((r) => setTimeout(r, 3e3))]);
       const truth = lastTruth();
       body.sources.database = truth ? { status: truth.status, checkedAt: truth.checkedAt, differences: truth.status === "mismatch" ? truth.diffs.length : 0 } : null;

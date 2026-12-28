@@ -404,3 +404,20 @@ test('problems: worst first, good news last, and the words carry the numbers', (
   assert.equal(p[0].title, '9% of bubble taps failed today, up from 5% yesterday');
   assert.equal(p[0].see, '22 of 245 taps got no reply. The most common reason: “Took too long”.');
 });
+
+test('Source filter: only one source, or everyone but it; the two always add up to all', () => {
+  const pick = (source: string) => computeBoard(load(), { audience: 'external', version: 'all', source }, NOW);
+  const all = pick('all');
+  const only = pick('Creator: link a');
+  const without = pick('-Creator: link a');
+  assert.deepEqual(all, board()); // no filter changes nothing
+  assert.deepEqual(only.users.map((u) => u.name), ['Asha']);
+  assert.ok(!without.users.some((u) => u.name === 'Asha'));
+  assert.deepEqual([only.onboarding.all.started, without.onboarding.all.started], [1, 4]);
+  const sums: ((b: typeof all) => number)[] = [(b) => b.usersTotal, (b) => b.neverSignedIn, (b) => b.onboarding.all.started, (b) => b.onboarding.all.finished, (b) => b.overlay.all.taps, (b) => b.inapp.all.messages, (b) => b.retention.active.month, (b) => b.today.overview.month.installs.now];
+  for (const f of sums) assert.equal(f(only) + f(without), f(all));
+  // Every source stays in the list to pick from.
+  assert.deepEqual(only.sourceNames, [{ label: 'Not known', n: 4 }, { label: 'Creator: link a', n: 1 }]);
+  assert.deepEqual(without.sourceNames, only.sourceNames);
+  assert.equal(pick('No such source').usersTotal, 0);
+});

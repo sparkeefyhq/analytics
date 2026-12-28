@@ -153,6 +153,10 @@ export interface Board {
   sources: Sources;
   audience: Audience;
   version: string;
+  /** Install source: 'all', a source name for only that one, or '-' and the name for everyone but it. */
+  source: string;
+  /** Every source there is to pick, whichever one is picked now. */
+  sourceNames: Bar[];
   versions: string[];
   mainVersion: string | null;
   countFrom: string | null;
@@ -211,18 +215,29 @@ interface World {
   people: Dataset['people'];
   joinedAt: Map<string, string>;
   installs: Install[];
+  sourceNames: Bar[];
   visits: Visit[];
   phone: NonNullable<Dataset['phone']>;
   /** user -> India day -> 1 in the app, 2 used the bubble. */
   active: Map<string, Map<number, 1 | 2>>;
 }
 
-function world(data: Dataset, audience: Audience, version: string, now: number): World {
+const NO_SOURCE = 'Not known';
+/** Is someone from this source counted? See Board.source. */
+const fromSource = (pick: string, name: string) => pick === 'all' || (pick.startsWith('-') ? name !== pick.slice(1) : name === pick);
+
+function world(data: Dataset, audience: Audience, version: string, now: number, source = 'all'): World {
   const versionOf = new Map(data.versions.map((v) => [v.id, v.version]));
   const team = audience === 'internal';
-  const people = data.people.filter((p) => p.team === team && (version === 'all' || versionOf.get(p.id) === version));
+  const everyone = data.people.filter((p) => p.team === team && (version === 'all' || versionOf.get(p.id) === version));
+  const all = new Set(everyone.map((p) => p.id));
+  const anySource = buildInstalls(data).filter((i) => i.team === team && (i.user ? all.has(i.user) : version === 'all' || i.version === version));
+  const sourceNames = tally(anySource.map((i) => i.source ?? NO_SOURCE));
+  // Someone from before the start has no install here, so where they came from is not known.
+  const sourceOf = new Map(anySource.filter((i) => i.user).map((i) => [i.user!, i.source ?? NO_SOURCE]));
+  const people = everyone.filter((p) => fromSource(source, sourceOf.get(p.id) ?? NO_SOURCE));
   const ids = new Set(people.map((p) => p.id));
-  const installs = buildInstalls(data).filter((i) => i.team === team && (i.user ? ids.has(i.user) : version === 'all' || i.version === version));
+  const installs = anySource.filter((i) => fromSource(source, i.source ?? NO_SOURCE));
   const mine = { overlay: data.overlay.filter((r) => ids.has(r.id)), sessions: data.sessions.filter((r) => ids.has(r.id)), phone: (data.phone ?? []).filter((r) => r.id !== null && ids.has(r.id)) };
 
   const active: World['active'] = new Map();
@@ -245,7 +260,7 @@ function world(data: Dataset, audience: Audience, version: string, now: number):
   // Hour buckets are only needed where no exact row exists: the hour around India midnight belongs to two days.
   for (const r of data.activity) if (ids.has(r.id) && !exactHours.has(`${r.id}|${Math.floor(t(r.hour) / HOUR)}`)) mark(r.id, istDay(t(r.hour)), r.surface === 'overlay' ? 2 : 1);
 
-  return { data, now, today: istDay(now), ids, people, joinedAt: new Map(people.map((p) => [p.id, p.signupAt])), installs, visits: buildVisits(mine), phone: mine.phone, active };
+  return { data, now, today: istDay(now), ids, people, joinedAt: new Map(people.map((p) => [p.id, p.signupAt])), installs, sourceNames, visits: buildVisits(mine), phone: mine.phone, active };
 }
 
 /**
@@ -288,7 +303,8 @@ function onboarding(w: World, from: number): OnboardingBoard {
   const sources = new Map<string, { installs: number; finished: number }>();
   for (const i of w.installs) {
     if (i.at < from) continue;
-    const s = sources.get(i.source ?? 'Not known') ?? sources.set(i.source ?? 'Not known', { installs: 0, finished: 0 }).get(i.source ?? 'Not known')!;
+    const name = i.source ?? NO_SOURCE;
+    const s = sources.get(name) ?? sources.set(name, { installs: 0, finished: 0 }).get(name)!;
     s.installs += 1;
     if (done(i)) s.finished += 1;
   }
@@ -632,8 +648,8 @@ function signals(w: World, week: OnboardingBoard): Signals {
   };
 }
 
-export function computeBoard(data: Dataset, pick: { audience: Audience; version: string }, now = Date.now()): Board {
-  const w = world(data, pick.audience, pick.version, now);
+export function computeBoard(data: Dataset, pick: { audience: Audience; version: string; source?: string }, now = Date.now()): Board {
+  const w = world(data, pick.audience, pick.version, now, pick.source);
   const day = dayStart(w.today);
   const weekFrom = dayStart(w.today - 6);
   const requests = buildRequests(data, w.ids);
@@ -669,7 +685,7 @@ export function computeBoard(data: Dataset, pick: { audience: Audience; version:
       backend: data.sources.backendError || data.sources.ledgerError ? 'stale' : 'live',
       posthogAt: data.sources.posthogAt, backendAt: data.sources.backendAt, ledgerFrom: data.sources.ledgerFrom ?? null, newestAt: data.newestAt ?? null,
     },
-    audience: pick.audience, version: pick.version, countFrom: data.countFrom ?? null,
+    audience: pick.audience, version: pick.version, source: pick.source ?? 'all', sourceNames: w.sourceNames, countFrom: data.countFrom ?? null,
     versions: [...new Set(data.versions.map((v) => v.version).filter((v) => /^\d+(\.\d+)*$/.test(v)))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })),
     mainVersion: versionCounts[0]?.label ?? null,
     today: {
