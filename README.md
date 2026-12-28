@@ -48,6 +48,8 @@ Days are India days. "30 days" is the last 30 days, not the calendar month.
 
 **Who counts:** current accounts, except `EXCLUDED_USER_IDS` and test traffic. `TEAM_USER_IDS`, internal traffic and test phones appear only under **Our team**.
 
+**Install source** (sidebar) shows one source only, or everyone but that source, on every page. It only changes the view: nothing is deleted. "Happening now" always shows everyone. Someone from before the start counts as "Not known".
+
 **Problems** need at least 20 people, so a few people cannot raise a false alarm.
 
 ## Starting from zero

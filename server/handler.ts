@@ -63,9 +63,10 @@ export async function handle(request: Request): Promise<Response> {
     if (!(await getSession(request))) return json({ error: 'Sign in required' }, 401);
     const audience = pick<Audience>(url.searchParams.get('audience'), ['external', 'internal'], 'external');
     const version = /^(all|\d+(\.\d+){0,3})$/.test(url.searchParams.get('version') ?? '') ? (url.searchParams.get('version') as string) : 'all';
+    const source = (url.searchParams.get('source') || 'all').slice(0, 100);
     try {
       const data = await getDataset(config());
-      const body = computeBoard(data, { audience, version });
+      const body = computeBoard(data, { audience, version, source });
       // 7 Nov: compare with the production database (re-read at most every 30 s; bounded wait).
       await Promise.race([checkTruth(config(), data), new Promise((r) => setTimeout(r, 3000))]);
       const truth = lastTruth();

@@ -19,10 +19,10 @@ const PAGES = [
 type Page = (typeof PAGES)[number][0];
 // 15 Nov: every load re-reads thousands of rows on the backend, so two minutes, not seconds.
 const REFRESH_MS = 120_000;
-// v3: Today and Retention read numbers the older saved copies do not have.
-const SAVED = 'kcp:v9:';
+// Goes up when a page reads numbers the older saved copies do not have.
+const SAVED = 'kcp:v10:';
 
-interface View { page: Page; range: RangeKey; audience: Audience; version: string; user: string | null }
+interface View { page: Page; range: RangeKey; audience: Audience; version: string; source: string; user: string | null }
 
 function readView(): View {
   const q = new URLSearchParams(location.search);
@@ -32,6 +32,7 @@ function readView(): View {
     range: q.get('range') === 'day' ? 'day' : 'all',
     audience: q.get('audience') === 'internal' ? 'internal' : 'external',
     version: /^\d+(\.\d+){0,3}$/.test(version) ? version : 'all',
+    source: q.get('source') || 'all',
     user: q.get('user'),
   };
 }
@@ -40,6 +41,7 @@ function urlOf(v: View) {
   if (v.range !== 'all') q.set('range', v.range);
   if (v.audience !== 'external') q.set('audience', v.audience);
   if (v.version !== 'all') q.set('version', v.version);
+  if (v.source !== 'all') q.set('source', v.source);
   if (v.user) q.set('user', v.user);
   const s = q.toString();
   return PAGES.find(([p]) => p === v.page)![1] + (s ? `?${s}` : '');
@@ -82,7 +84,7 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [, tick] = useState(0);
   const request = useRef(0);
-  const { audience, version } = view;
+  const { audience, version, source } = view;
 
   useEffect(() => {
     const back = () => setView(readView());
@@ -99,8 +101,8 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
 
   const load = useCallback(async () => {
     const id = ++request.current;
-    const q = new URLSearchParams({ audience, version });
-    const mine = (b: Board | null) => (b && b.audience === audience && b.version === version ? b : null);
+    const q = new URLSearchParams({ audience, version, source });
+    const mine = (b: Board | null) => (b && b.audience === audience && b.version === version && b.source === source ? b : null);
     // First paint: the last numbers this browser saw, then the new ones. Never numbers for another choice.
     setData((cur) => {
       if (mine(cur)) return cur;
@@ -127,7 +129,7 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       if (id === request.current) setError(e instanceof Error ? e.message : 'Could not load the numbers.');
     }
-  }, [audience, version, onSignedOut]);
+  }, [audience, version, source, onSignedOut]);
 
   useEffect(() => {
     load();
@@ -159,6 +161,8 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
 
   const state = error ? (data ? 'stale' : 'down') : data?.stale ? 'stale' : 'ok';
   const db = data?.sources.database;
+  const picked = source.replace(/^-/, '');
+  const sourceNames = [...new Set([...(source === 'all' ? [] : [picked]), ...(data?.sourceNames ?? []).map((s) => s.label)])];
   const props: PageProps | null = data && { data, range: view.range, setRange: (range) => change({ range }), go, openUser: (user) => change({ user }, true) };
   return (
     <div className="shell">
@@ -178,6 +182,11 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
             <select value={version} onChange={(e) => change({ version: e.target.value })} aria-label="App version">
               <option value="all">All app versions</option>
               {[...new Set([...(version === 'all' ? [] : [version]), ...(data?.versions ?? [])])].map((v) => <option key={v} value={v}>App {v}{v === data?.mainVersion ? ' (most people)' : ''}</option>)}
+            </select>
+            <select value={source} onChange={(e) => change({ source: e.target.value, user: null })} aria-label="Where they came from">
+              <option value="all">All sources</option>
+              <optgroup label="Show only">{sourceNames.map((s) => <option key={s} value={s}>Only: {s}</option>)}</optgroup>
+              <optgroup label="Leave out">{sourceNames.map((s) => <option key={s} value={`-${s}`}>Without: {s}</option>)}</optgroup>
             </select>
           </div>
           <div className="sync">
@@ -199,6 +208,7 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
         <main className="page">
           {error && <div className="banner" role="alert">{data ? `Showing the last good numbers. ${error}` : error}</div>}
           {!error && data?.stale && <div className="banner calm">Some numbers may be a few minutes old. The next refresh tries again.</div>}
+          {source !== 'all' && <div className="banner calm">{source.startsWith('-') ? `Leaving out people from “${picked}”.` : `Showing only people from “${picked}”.`} “Happening now” still shows everyone. <button type="button" className="go" onClick={() => change({ source: 'all' })}>Show all sources</button></div>}
           {!props && !error && <><Skel h={44} w={300} /><Skel h={300} /><Skel h={180} /></>}
           {props && view.page === 'today' && <TodayPage {...props} audience={audience} />}
           {props && view.page === 'onboarding' && <OnboardingPage {...props} />}
