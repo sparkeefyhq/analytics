@@ -274,13 +274,14 @@ var notPutName = (r) => NOT_PUT[r] ?? words(r).toLowerCase();
 var failName = (r) => FAIL[r] ?? capital(words(r).toLowerCase());
 var MAKERS = { xiaomi: "Xiaomi", redmi: "Xiaomi", poco: "Xiaomi", oppo: "Oppo", vivo: "Vivo", iqoo: "Vivo", oneplus: "OnePlus", realme: "Realme", samsung: "Samsung", hmd: "HMD", hmd_global: "HMD", google: "Google", infinix: "Infinix" };
 var makerName = (m) => MAKERS[m.toLowerCase()] ?? capital(words(m));
+var NO_LINK_NAME = "Link had no name";
 function sourceName(d) {
   const s = (k) => typeof d[k] === "string" ? d[k] : "";
   if (s("install_creator")) return `Creator: ${words(s("install_creator"))}`;
   if (s("install_campaign")) return `Campaign: ${words(s("install_campaign"))}`;
   const source = s("install_source").toLowerCase();
   if (source === "google-play" || source === "organic") return "Play Store";
-  return source ? capital(words(source)) : "Not known";
+  return source ? capital(words(source)) : NO_LINK_NAME;
 }
 
 // server/installs.ts
@@ -950,7 +951,7 @@ function timeline(w, id, install, visits, phone, turns) {
   const items = [];
   const add = (at, text2, tone = "plain") => items.push({ at, text: text2, tone });
   if (install) {
-    add(install.at, install.source && install.source !== "Not known" ? `Installed Keefie (${install.source})` : "Installed Keefie");
+    add(install.at, install.source && install.source !== NO_LINK_NAME ? `Installed Keefie (${install.source})` : "Installed Keefie");
     let checkpoint = 0;
     for (const s of [...install.screens].sort((a, b) => a.at - b.at)) {
       const c = checkpointOf(s.screen);

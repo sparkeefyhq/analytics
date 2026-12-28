@@ -318,7 +318,7 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); }
 .more { justify-self: center; }
 
 /* Groups of people */
-.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
 .stages button { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 16px; min-height: 92px; display: flex; flex-direction: column; text-align: start; }
 .stages button[aria-pressed='true'] { border-color: var(--purple-3); background: var(--purple-bg); }
 .stages b { font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -0.7px; }

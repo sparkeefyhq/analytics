@@ -10,7 +10,7 @@ const STAGES: [Stage, string, 'fix' | 'watch' | 'pur' | 'good'][] = [
 const stageOf = (s: Stage) => STAGES.find(([k]) => k === s)!;
 const PAGE = 50;
 
-export function UsersPage({ data, openUser }: PageProps) {
+export function UsersPage({ data, openUser, go }: PageProps) {
   const [stage, setStage] = useState<Stage | 'all'>('all');
   const [find, setFind] = useState('');
   const [show, setShow] = useState(PAGE);
@@ -22,13 +22,14 @@ export function UsersPage({ data, openUser }: PageProps) {
   ]);
   return (
     <>
-      <Head title="Users">Everyone with an account, where they are now, and what they did last. Pick a group, or click a name.</Head>
+      <Head title="Users"><b>{plural(data.usersTotal + data.neverSignedIn, 'person', 'people')}</b> in all: {int(data.usersTotal)} with an account and {int(data.neverSignedIn)} who installed Keefie and never signed in. The list shows the ones with an account. Pick a group, or click a name.</Head>
       <div className="stages" role="group" aria-label="Groups">
-        {([['all', 'Everyone'], ...STAGES] as [Stage | 'all', string][]).map(([k, label]) => (
+        {([['all', 'With an account'], ...STAGES] as [Stage | 'all', string][]).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={stage === k} onClick={() => { setStage(k); setShow(PAGE); }}>
             <b>{int(k === 'all' ? data.usersTotal : data.stages[k])}</b><span>{label}</span>
           </button>
         ))}
+        <button type="button" onClick={() => go('onboarding')}><b>{int(data.neverSignedIn)}</b><span>Never signed in. See onboarding</span></button>
       </div>
       <section className="card">
         {data.users.length === 0 ? <Empty>The first person who signs in appears here.</Empty> : (
@@ -59,7 +60,7 @@ export function UsersPage({ data, openUser }: PageProps) {
           </>
         )}
       </section>
-      {data.neverSignedIn > 0 && <p className="sub">{plural(data.neverSignedIn, 'install', 'installs')} never signed in. They have no name, so they’re counted on Onboarding.</p>}
+      {data.neverSignedIn > 0 && <p className="sub">{plural(data.neverSignedIn, 'install', 'installs')} never signed in. They have no name, so they aren’t in this list.</p>}
     </>
   );
 }

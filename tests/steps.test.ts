@@ -18,3 +18,11 @@ test('dropped and went on always add up to 100', () => {
   assert.deepEqual([dropOf(1, 400), dropOf(399, 400), dropOf(0, 0)], [{ dropped: '<1%', wentOn: '>99%' }, { dropped: '>99%', wentOn: '<1%' }, { dropped: '–', wentOn: '–' }]);
   for (let d = 1; d <= 60; d += 1) for (let n = 0; n <= d; n += 1) { const r = dropOf(n, d); assert.equal(parseInt(r.dropped, 10) + parseInt(r.wentOn, 10), 100, `${n} of ${d}`); }
 });
+
+test('an install whose link had no name is told apart from one that sent no source', async () => {
+  const { sourceName, NO_LINK_NAME } = await import('../server/screens');
+  assert.equal(sourceName({}), NO_LINK_NAME);
+  assert.notEqual(NO_LINK_NAME, 'Not known');
+  assert.equal(sourceName({ install_source: 'google-play' }), 'Play Store');
+  assert.equal(sourceName({ install_source: 'whatsapp', install_campaign: 'group_1' }), 'Campaign: group 1');
+});
