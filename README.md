@@ -38,6 +38,9 @@ It never shows chats, typed text, emails, phone numbers or cities. Do not add th
 | First try | Used without asking for another reply first. |
 | New install | A phone that sent `first_open`. Someone whose account is older is reinstalling, not new. |
 | Stopped here | The last setup screen of someone who never reached Home. People active in the last 30 minutes are still going, not stopped. |
+| People in all | On Users: people with an account, plus installs that never signed in. |
+| Source: Link had no name | The Play Store answered, but the link had no `utm_source`, `utm_campaign` or `utm_content`. |
+| Source: Not known | The phone sent no install source at all. |
 | Usual, slowest 1 in 20 | The median and the 95th percentile. |
 | Active | Did anything in the app or the bubble that day. |
 

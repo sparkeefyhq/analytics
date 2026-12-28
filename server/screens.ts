@@ -54,11 +54,14 @@ export const failName = (r: string) => FAIL[r] ?? capital(words(r).toLowerCase()
 const MAKERS: Record<string, string> = { xiaomi: 'Xiaomi', redmi: 'Xiaomi', poco: 'Xiaomi', oppo: 'Oppo', vivo: 'Vivo', iqoo: 'Vivo', oneplus: 'OnePlus', realme: 'Realme', samsung: 'Samsung', hmd: 'HMD', hmd_global: 'HMD', google: 'Google', infinix: 'Infinix' };
 export const makerName = (m: string) => MAKERS[m.toLowerCase()] ?? capital(words(m));
 
+/** The Play Store answered, but the link carried no name. 'Not known' means the phone never told us anything. */
+export const NO_LINK_NAME = 'Link had no name';
+
 export function sourceName(d: Record<string, unknown>): string {
   const s = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : '');
   if (s('install_creator')) return `Creator: ${words(s('install_creator'))}`;
   if (s('install_campaign')) return `Campaign: ${words(s('install_campaign'))}`;
   const source = s('install_source').toLowerCase();
   if (source === 'google-play' || source === 'organic') return 'Play Store';
-  return source ? capital(words(source)) : 'Not known';
+  return source ? capital(words(source)) : NO_LINK_NAME;
 }

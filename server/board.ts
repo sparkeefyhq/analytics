@@ -7,7 +7,7 @@
 import { buildInstalls, type Install } from './installs';
 import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
-import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE, setupRow } from './screens';
+import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE, setupRow, NO_LINK_NAME } from './screens';
 import type { Audience, Dataset, Sources } from './types';
 import { buildVisits, type Visit } from './visits';
 
@@ -510,7 +510,7 @@ function timeline(w: World, id: string, install: Install | undefined, visits: Vi
   const items: { at: number; text: string; tone: TimelineItem['tone'] }[] = [];
   const add = (at: number, text: string, tone: TimelineItem['tone'] = 'plain') => items.push({ at, text, tone });
   if (install) {
-    add(install.at, install.source && install.source !== 'Not known' ? `Installed Keefie (${install.source})` : 'Installed Keefie');
+    add(install.at, install.source && install.source !== NO_LINK_NAME ? `Installed Keefie (${install.source})` : 'Installed Keefie');
     let checkpoint = 0;
     for (const s of [...install.screens].sort((a, b) => a.at - b.at)) {
       const c = checkpointOf(s.screen);
