@@ -16,6 +16,7 @@ const DEFAULT_ALLOWED = [
   'yogiroshan2005@gmail.com',
   'fahadchampion1@gmail.com',
   'aniketraj08309@gmail.com',
+  'abhinavkumarsingh567@gmail.com',
 ];
 
 type SessionPayload = { email: string; expiresAt: number };

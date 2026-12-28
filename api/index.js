@@ -11,7 +11,8 @@ var DEFAULT_ALLOWED = [
   "nabeelahmad.dbg@gmail.com",
   "yogiroshan2005@gmail.com",
   "fahadchampion1@gmail.com",
-  "aniketraj08309@gmail.com"
+  "aniketraj08309@gmail.com",
+  "abhinavkumarsingh567@gmail.com"
 ];
 function allowed() {
   const extra = (process.env.CONTROL_ALLOWED_EMAILS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
