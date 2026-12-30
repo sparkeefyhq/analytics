@@ -8,7 +8,9 @@ import { buildInstalls, type Install } from './installs';
 import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
 import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE, setupRow, NO_LINK_NAME } from './screens';
-import type { Audience, Dataset, Sources } from './types';
+import { countingOf, peopleOn, type Counting } from './counting';
+import { onPlatform } from './platform';
+import type { Audience, Dataset, Platform, PlatformPick, Sources } from './types';
 import { buildVisits, type Visit } from './visits';
 
 const HOUR = 3_600_000;
@@ -152,6 +154,14 @@ export interface Board {
   stale: boolean;
   sources: Sources;
   audience: Audience;
+  /** Only Android, only iPhone, or both added up. */
+  platform: PlatformPick;
+  /** Real people on each, whichever one is picked now. */
+  platforms: Record<Platform, number>;
+  /** null = the iPhone app is not on the App Store yet. */
+  iphoneFrom: string | null;
+  /** How the number of people comes about: real people, all versions and sources. */
+  counting: Counting;
   version: string;
   /** Install source: 'all', a source name for only that one, or '-' and the name for everyone but it. */
   source: string;
@@ -648,7 +658,9 @@ function signals(w: World, week: OnboardingBoard): Signals {
   };
 }
 
-export function computeBoard(data: Dataset, pick: { audience: Audience; version: string; source?: string }, now = Date.now()): Board {
+export function computeBoard(everything: Dataset, pick: { audience: Audience; version: string; source?: string; platform: PlatformPick }, now = Date.now()): Board {
+  const { platform } = pick;
+  const data = onPlatform(everything, platform);
   const w = world(data, pick.audience, pick.version, now, pick.source);
   const day = dayStart(w.today);
   const weekFrom = dayStart(w.today - 6);
@@ -685,6 +697,7 @@ export function computeBoard(data: Dataset, pick: { audience: Audience; version:
       backend: data.sources.backendError || data.sources.ledgerError ? 'stale' : 'live',
       posthogAt: data.sources.posthogAt, backendAt: data.sources.backendAt, ledgerFrom: data.sources.ledgerFrom ?? null, newestAt: data.newestAt ?? null,
     },
+    platform, platforms: peopleOn(everything), iphoneFrom: data.iphoneFrom, counting: countingOf(data),
     audience: pick.audience, version: pick.version, source: pick.source ?? 'all', sourceNames: w.sourceNames, countFrom: data.countFrom ?? null,
     versions: [...new Set(data.versions.map((v) => v.version).filter((v) => /^\d+(\.\d+)*$/.test(v)))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })),
     mainVersion: versionCounts[0]?.label ?? null,

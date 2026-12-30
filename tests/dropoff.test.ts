@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { whyLeft } from '../server/dropoff';
 
-const e = (event: string, screen: string | null = null, d: Record<string, unknown> = {}) => ({ id: null, install: 'i', ts: '', event, team: false, version: null, screen, permission: null, granted: null, d });
+const e = (event: string, screen: string | null = null, d: Record<string, unknown> = {}) => ({ id: null, install: 'i', ts: '', event, team: false, platform: 'android' as const, version: null, screen, permission: null, granted: null, d });
 const why = (seen: string[], last: string, ...events: ReturnType<typeof e>[]) => { const r = whyLeft(events, seen, last); return [r.why, r.far, r.sure]; };
 
 test('why someone left: only what the app recorded', () => {

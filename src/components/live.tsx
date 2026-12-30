@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { describeLive, type LiveFeed, type LiveRow } from '../../server/live';
-import type { Audience } from '../../server/types';
+import type { Audience, PlatformPick } from '../../server/types';
 import { ago } from '../format';
 import { Empty } from './parts';
 
@@ -10,7 +10,7 @@ const KEEP = 30;
 const ACCOUNT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** What people are doing right now. Names open that person; phones that never signed in are "Someone new". */
-export function HappeningNow({ audience, openUser }: { audience: Audience; openUser: (id: string) => void }) {
+export function HappeningNow({ audience, platform, openUser }: { audience: Audience; platform: PlatformPick; openUser: (id: string) => void }) {
   const [rows, setRows] = useState<LiveRow[]>([]);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [state, setState] = useState<'loading' | 'ok' | 'off'>('loading');
@@ -26,7 +26,7 @@ export function HappeningNow({ audience, openUser }: { audience: Audience; openU
     const poll = async () => {
       if (document.visibilityState !== 'visible') return;
       try {
-        const q = new URLSearchParams({ audience });
+        const q = new URLSearchParams({ audience, platform });
         if (since) q.set('since', since);
         const r = await fetch(`/api/live?${q}`, { credentials: 'same-origin' });
         if (!r.ok) throw new Error(String(r.status));
@@ -52,7 +52,7 @@ export function HappeningNow({ audience, openUser }: { audience: Audience; openU
       clearInterval(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [audience]);
+  }, [audience, platform]);
 
   return (
     <section className="card">

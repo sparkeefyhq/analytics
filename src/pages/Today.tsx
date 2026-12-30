@@ -1,7 +1,7 @@
 import { CircleAlert, CircleCheck, Download, MessageCircle, MessageSquarePlus, Send, Sparkles, Users } from 'lucide-react';
 import { useState } from 'react';
 import type { Period } from '../../server/board';
-import type { Audience } from '../../server/types';
+import type { Audience, PlatformPick } from '../../server/types';
 import { HappeningNow } from '../components/live';
 import { Columns, Empty, Seg, Tag, Tile, Versus, type PageProps } from '../components/parts';
 import { ReturnCards } from '../components/returns';
@@ -29,7 +29,7 @@ const SHOWN = 6;
 /** From this share of all taps on, one person pulls the average up and the page says so. */
 const ONE_PERSON = 0.4;
 
-export function TodayPage({ data, go, openUser, audience }: PageProps & { audience: Audience }) {
+export function TodayPage({ data, go, openUser, audience, platform }: PageProps & { audience: Audience; platform: PlatformPick }) {
   const [period, setPeriod] = useState<Period>(picked);
   const [all, setAll] = useState(false);
   const d = data.today;
@@ -187,7 +187,7 @@ export function TodayPage({ data, go, openUser, audience }: PageProps & { audien
         </div>
       </section>
 
-      <HappeningNow audience={audience} openUser={openUser} />
+      <HappeningNow audience={audience} platform={platform} openUser={openUser} />
     </>
   );
 }

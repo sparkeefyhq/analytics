@@ -10,7 +10,7 @@
 import type { Config } from './config';
 import { appLabel } from './metrics';
 import { screenName } from './screens';
-import type { Audience } from './types';
+import type { Audience, Platform, PlatformPick } from './types';
 
 export type LiveKind =
   | 'signup'
@@ -63,11 +63,11 @@ export const LIVE_OVERLAP_MS = 15_000;
 const ACCOUNT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type ClassOf = (id: string) => 'real' | 'team' | 'excluded' | 'deleted' | null;
 
-export function filterLive(rows: LiveRow[], cfg: Pick<Config, 'teamIds' | 'excludedIds' | 'countFrom'>, audience: Audience, classOf: ClassOf): LiveRow[] {
+export function filterLive(rows: LiveRow[], cfg: Pick<Config, 'teamIds' | 'excludedIds' | 'countFrom'>, audience: Audience, classOf: ClassOf, onPick: (id: string) => boolean = () => true): LiveRow[] {
   const cut = cfg.countFrom ? Date.parse(cfg.countFrom) : Number.NEGATIVE_INFINITY;
   return rows.filter((r) => {
     const id = r.user.toLowerCase();
-    if (cfg.excludedIds.has(id)) return false;
+    if (cfg.excludedIds.has(id) || !onPick(id)) return false;
     if (Number.isFinite(cut) && Date.parse(r.at) < cut) return false;
     // A phone we know nothing about yet is not shown: it could be one of our own.
     const cls = cfg.teamIds.has(id) ? 'team' : classOf(id) ?? (ACCOUNT.test(id) ? 'real' : null);
@@ -75,7 +75,7 @@ export function filterLive(rows: LiveRow[], cfg: Pick<Config, 'teamIds' | 'exclu
   });
 }
 
-export async function getLive(cfg: Config, since: string | null, audience: Audience, people: { names: () => Map<string, string | null>; classOf: ClassOf; refresh: () => Promise<unknown> }): Promise<LiveFeed> {
+export async function getLive(cfg: Config, since: string | null, audience: Audience, platform: PlatformPick, people: { platformOf: (id: string) => Platform; names: () => Map<string, string | null>; classOf: ClassOf; refresh: () => Promise<unknown> }): Promise<LiveFeed> {
   if (!cfg.backendUrl || !cfg.backendAdminKey) throw new Error('backend not configured');
   const parsed = since ? Date.parse(since) : Number.NaN;
   // On first open, the last hour, so a quiet moment still shows who was here.
@@ -91,7 +91,7 @@ export async function getLive(cfg: Config, since: string | null, audience: Audie
   // Someone we have not seen: read the numbers once, so they are sorted by the same rules.
   if (all.some((r) => people.classOf(r.user) === null)) await people.refresh().catch(() => undefined);
   const names = people.names();
-  const rows = filterLive(all, cfg, audience, people.classOf).map((r) => ({
+  const rows = filterLive(all, cfg, audience, people.classOf, (id) => platform === 'all' || people.platformOf(id) === platform).map((r) => ({
     ...r,
     name: r.name ?? names.get(r.user.toLowerCase()) ?? null,
   }));

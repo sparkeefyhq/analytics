@@ -11,7 +11,7 @@ import { csvCell } from '../src/format';
 const cfg = {
   posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '',
   backendUrl: 'https://backend.test', backendAdminKey: 'k', teamIds: new Set<string>(), excludedIds: new Set<string>(),
-  dataStart: '2026-09-11', countFrom: '',
+  dataStart: '2026-09-11', countFrom: '', iphoneFrom: null,
 };
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -72,7 +72,7 @@ test('a failed backend or ledger refresh marks the snapshot stale (never "live")
   const backend = { members: [], facts: [], overlay: [] };
   const raw = { overlay: [], sessions: [], activity: [], steps: [] };
   const base = { posthogAt: new Date(NOW).toISOString(), backendAt: new Date(NOW).toISOString(), error: null, ledgerFrom: null };
-  const pick = { audience: 'external', version: 'all' } as const;
+  const pick = { audience: 'external', version: 'all', platform: 'all' } as const;
   const ok = computeBoard(assemble(cfg, '2026-09-11', backend, raw, base), pick, NOW);
   assert.equal(ok.stale, false);
   assert.equal(ok.sources.backend, 'live');

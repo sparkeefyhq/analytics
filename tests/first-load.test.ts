@@ -17,7 +17,7 @@ const PAGE = 100;
 // One tap each, one second apart.
 const rows = Array.from({ length: PEOPLE }, (_, i) => [`o${i}`, uid(i + 1), iso(START + i * 1000), iso(START + i * 1000), 'draft', 'com.whatsapp', 'external', 'ok', 1500, `p${i}`]);
 const members = rows.map((r, i) => ({ id: r[1], name: `P${i}`, firstOpen: r[2] }));
-const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: 'https://backend.test', backendAdminKey: 'test', teamIds: new Set<string>(), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START) };
+const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: 'https://backend.test', backendAdminKey: 'test', teamIds: new Set<string>(), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START), iphoneFrom: null };
 
 test('a long first load, twenty viewers at once and a failure half way', async (t) => {
   t.mock.method(console, 'error', () => undefined);
@@ -40,16 +40,16 @@ test('a long first load, twenty viewers at once and a failure half way', async (
 
   const first = await Promise.all(Array.from({ length: 20 }, () => getDataset(cfg as never)));
   assert.equal(asked.length, 5, 'twenty viewers share one read');
-  const part = computeBoard(first[0], { audience: 'external', version: 'all' }, now);
+  const part = computeBoard(first[0], { audience: 'external', version: 'all', platform: 'all' }, now);
   assert.equal(part.sources.backend, 'stale', 'half a read is never shown as up to date');
 
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6_000 });
-  const second = computeBoard(await getDataset(cfg as never), { audience: 'external', version: 'all' }, now);
+  const second = computeBoard(await getDataset(cfg as never), { audience: 'external', version: 'all', platform: 'all' }, now);
   assert.deepEqual([second.overlay.all.taps, second.overlay.all.people, second.usersTotal, second.sources.backend], [PEOPLE, PEOPLE, PEOPLE, 'live']);
   assert.ok(asked.length <= 5 + 6, `goes on from where it stopped (${asked.length} reads)`);
 
   t.mock.timers.tick(6_000);
   const before = asked.length;
-  const third = computeBoard(await getDataset(cfg as never), { audience: 'external', version: 'all' }, now);
+  const third = computeBoard(await getDataset(cfg as never), { audience: 'external', version: 'all', platform: 'all' }, now);
   assert.deepEqual([third.overlay.all.taps, asked.length - before], [PEOPLE, 1], 'after that, one small read');
 });

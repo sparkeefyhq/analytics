@@ -117,10 +117,10 @@ function deliver(w: ReturnType<typeof world>, rows: Sent[]) {
     applyPage({ until: iso(NOW), more: queue.length > 0, columns: { overlay: OC, funnel: FC, links: ['distinct', 'user', 'recorded'] }, overlay: cells('overlay', OC), funnel: cells('funnel', FC), links: [] });
   }
   const v = ledgerView();
-  const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([uid(1)]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START) } as unknown as Parameters<typeof assemble>[0];
+  const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([uid(1)]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START), iphoneFrom: null } as unknown as Parameters<typeof assemble>[0];
   const sources = { posthogAt: null, backendAt: iso(NOW), error: null, ledgerFrom: v.funnelFrom, newestAt: iso(NOW) } as unknown as Parameters<typeof assemble>[4];
   const data = applyCountFrom(assemble(cfg, '2026-09-11', { members: w.members, facts: [], overlay: [] } as unknown as Parameters<typeof assemble>[2], withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), sources), iso(START));
-  const b = computeBoard(data, { audience: 'external', version: 'all' }, NOW);
+  const b = computeBoard(data, { audience: 'external', version: 'all', platform: 'all' }, NOW);
   const o = b.overlay.all;
   const seen: Truth = { taps: o.taps, reply: o.replies, failed: o.failed, noAnswer: o.noAnswer, closed: o.closed, used: o.used, inserted: o.inserted, copied: o.copied, chats: b.inapp.all.messages, installs: b.today.path.find((s) => s.key === 'installed')!.n };
   return { data, board: b, seen };
@@ -251,10 +251,10 @@ test(`day 1, day 7 and day 30 are right for every filter (${WORLDS} made-up laun
     const cells = (kind: Sent['kind'], cols: string[]) => shuffle(sent.filter((s) => s.kind === kind), r).map((s) => cols.map((c) => s.row[c] ?? null));
     applyPage({ until: iso(now), more: false, columns: { overlay: OC, funnel: FC, links: ['distinct', 'user', 'recorded'] }, overlay: cells('overlay', OC), funnel: cells('funnel', FC), links: [] });
     const v = ledgerView();
-    const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([uid(1)]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START) } as unknown as Parameters<typeof assemble>[0];
+    const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([uid(1)]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: iso(START), iphoneFrom: null } as unknown as Parameters<typeof assemble>[0];
     const sources = { posthogAt: null, backendAt: iso(now), error: null, ledgerFrom: v.funnelFrom, newestAt: iso(now) } as unknown as Parameters<typeof assemble>[4];
     const data = applyCountFrom(assemble(cfg, '2026-09-11', { members, facts: [], overlay: [] } as unknown as Parameters<typeof assemble>[2], withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), sources), iso(START));
-    const whole = computeBoard(data, { audience: 'external', version: 'all' }, now);
+    const whole = computeBoard(data, { audience: 'external', version: 'all', platform: 'all' }, now);
     const { joined, today: shownToday } = whole.retention;
 
     // The four buttons on Today, each from the made-up taps alone.

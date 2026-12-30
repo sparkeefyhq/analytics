@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PersonBoard, Stage } from '../../server/board';
+import { CountingCard } from '../components/counting';
 import { Empty, Head, Skel, Tag, type PageProps } from '../components/parts';
 import { ago, downloadCsv, int, istTime, one, plural } from '../format';
 
@@ -22,7 +23,7 @@ export function UsersPage({ data, openUser, go }: PageProps) {
   ]);
   return (
     <>
-      <Head title="Users"><b>{plural(data.usersTotal + data.neverSignedIn, 'person', 'people')}</b> in all: {int(data.usersTotal)} with an account and {int(data.neverSignedIn)} who installed Keefie and never signed in. The list shows the ones with an account. Pick a group, or click a name.</Head>
+      <Head title="Users"><b>{plural(data.usersTotal + data.neverSignedIn, 'person', 'people')}</b> in all{data.countFrom && ` since ${new Date(data.countFrom).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' })}`}: {int(data.usersTotal)} with an account and {int(data.neverSignedIn)} who installed Keefie and never signed in. The list shows the ones with an account. Pick a group, or click a name. {data.audience === 'external' && data.version === 'all' && data.source === 'all' && <a className="go" href="#how-we-count">See how we count</a>}</Head>
       <div className="stages" role="group" aria-label="Groups">
         {([['all', 'With an account'], ...STAGES] as [Stage | 'all', string][]).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={stage === k} onClick={() => { setStage(k); setShow(PAGE); }}>
@@ -61,6 +62,7 @@ export function UsersPage({ data, openUser, go }: PageProps) {
         )}
       </section>
       {data.neverSignedIn > 0 && <p className="sub">{plural(data.neverSignedIn, 'install', 'installs')} never signed in. They have no name, so they aren’t in this list.</p>}
+      <CountingCard data={data} />
     </>
   );
 }

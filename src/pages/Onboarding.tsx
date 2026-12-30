@@ -37,7 +37,7 @@ export function OnboardingPage(props: PageProps) {
           {(d.stillGoing > 0 || d.older > 0) && (
             <p className="sub">
               {d.stillGoing > 0 && `${plural(d.stillGoing, 'person is', 'people are')} still going through setup, so they aren’t counted as stopped. `}
-              {d.older > 0 && `${int(d.older)} of ${int(d.started)} used an app before 1.3.6, which doesn’t send times for each screen.`}
+              {d.older > 0 && `${int(d.older)} of ${int(d.started)} used ${props.data.platform === 'ios' ? 'an iPhone app that doesn’t send times for each screen yet' : 'an older app (Android before 1.3.6), which doesn’t send times for each screen'}.`}
             </p>
           )}
         </div>

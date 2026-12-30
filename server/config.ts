@@ -35,6 +35,20 @@ const TEAM_TEST_ACCOUNTS = [
  */
 export const STARTS_AT = '2026-12-22T21:43:00+05:30';
 
+/**
+ * The moment the iPhone app is public on the App Store. Until then every iPhone is a tester and shows under
+ * "Our team", and phones that opened Keefie before it stay there. Set it (or IPHONE_FROM in Vercel) on the day.
+ */
+export const IPHONE_FROM: string | null = null;
+
+/** A date we cannot read must stop the page, not quietly hide real iPhone users under our team. */
+export function iphoneFrom(setting: string | undefined): string | null {
+  const value = setting?.trim();
+  if (!value) return IPHONE_FROM;
+  if (!Number.isFinite(Date.parse(value))) throw new Error('IPHONE_FROM is not a date');
+  return value;
+}
+
 /** The later of the two, so an old COUNT_FROM left in Vercel cannot bring the old numbers back. */
 export function startFrom(setting: string | undefined): string {
   const at = Date.parse(setting?.trim() ?? '');
@@ -60,6 +74,7 @@ export function config() {
     dataStart: env.DATA_START ?? '2026-09-11',
     /** Everything is counted from this moment. */
     countFrom: startFrom(env.COUNT_FROM) as string | null,
+    iphoneFrom: iphoneFrom(env.IPHONE_FROM),
   };
 }
 

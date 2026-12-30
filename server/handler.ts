@@ -1,19 +1,25 @@
 import { clearCookie, clearNonce, emailAllowed, getSession, newNonce, readNonce, sessionCookie } from './auth';
 import { computeBoard, computePerson } from './board';
 import { config } from './config';
-import { classOf, getDataset, knownNames } from './dataset';
+import { classOf, getDataset, knownNames, platformOf } from './dataset';
 import { googleClientId, googleEmail } from './google';
 import { getLive } from './live';
 import { keepAlive } from './keep-alive';
 import { pendingSync } from './posthog-sync';
 import { checkTruth, lastTruth } from './truth';
-import type { Audience } from './types';
+import type { Audience, PlatformPick } from './types';
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 
 function pick<T extends string>(value: string | null, allowed: readonly T[], fallback: T): T {
   return value && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+/** Never guessed: Android numbers shown to someone who asked for iPhone would look right and be wrong. */
+export function platformAsked(url: URL): PlatformPick | null {
+  const p = url.searchParams.get('platform');
+  return p === 'android' || p === 'ios' || p === 'all' ? p : null;
 }
 
 export async function handle(request: Request): Promise<Response> {
@@ -62,11 +68,13 @@ export async function handle(request: Request): Promise<Response> {
   if (path === '/api/dashboard' && method === 'GET') {
     if (!(await getSession(request))) return json({ error: 'Sign in required' }, 401);
     const audience = pick<Audience>(url.searchParams.get('audience'), ['external', 'internal'], 'external');
+    const platform = platformAsked(url);
+    if (!platform) return json({ error: 'platform must be android, ios or all' }, 400);
     const version = /^(all|\d+(\.\d+){0,3})$/.test(url.searchParams.get('version') ?? '') ? (url.searchParams.get('version') as string) : 'all';
     const source = (url.searchParams.get('source') || 'all').slice(0, 100);
     try {
       const data = await getDataset(config());
-      const body = computeBoard(data, { audience, version, source });
+      const body = computeBoard(data, { audience, version, source, platform });
       // 7 Nov: compare with the production database (re-read at most every 30 s; bounded wait).
       await Promise.race([checkTruth(config(), data), new Promise((r) => setTimeout(r, 3000))]);
       const truth = lastTruth();
@@ -84,8 +92,10 @@ export async function handle(request: Request): Promise<Response> {
   if (path === '/api/live' && method === 'GET') {
     if (!(await getSession(request))) return json({ error: 'Sign in required' }, 401);
     const audience = pick<Audience>(url.searchParams.get('audience'), ['external', 'internal'], 'external');
+    const platform = platformAsked(url);
+    if (!platform) return json({ error: 'platform must be android, ios or all' }, 400);
     try {
-      return json(await getLive(config(), url.searchParams.get('since'), audience, { names: knownNames, classOf, refresh: () => getDataset(config()) }));
+      return json(await getLive(config(), url.searchParams.get('since'), audience, platform, { names: knownNames, classOf, platformOf, refresh: () => getDataset(config()) }));
     } catch (error) {
       console.error('live failed', error);
       return json({ error: 'Live feed unavailable' }, 503);

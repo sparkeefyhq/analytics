@@ -1,9 +1,9 @@
 import { LayoutGrid, Layers, MessageCircle, RefreshCw, TrendingUp, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Board, RangeKey } from '../server/board';
-import type { Audience } from '../server/types';
+import type { Audience, PlatformPick } from '../server/types';
 import { Seg, Skel, type PageProps } from './components/parts';
-import { ago, plural } from './format';
+import { ago, int, plural } from './format';
 import { InAppPage } from './pages/InApp';
 import { Login } from './pages/Login';
 import { OnboardingPage } from './pages/Onboarding';
@@ -20,9 +20,9 @@ type Page = (typeof PAGES)[number][0];
 // 15 Nov: every load re-reads thousands of rows on the backend, so two minutes, not seconds.
 const REFRESH_MS = 120_000;
 // Goes up when a page reads numbers the older saved copies do not have.
-const SAVED = 'kcp:v10:';
+const SAVED = 'kcp:v11:';
 
-interface View { page: Page; range: RangeKey; audience: Audience; version: string; source: string; user: string | null }
+interface View { page: Page; range: RangeKey; audience: Audience; platform: PlatformPick; version: string; source: string; user: string | null }
 
 function readView(): View {
   const q = new URLSearchParams(location.search);
@@ -31,6 +31,7 @@ function readView(): View {
     page: PAGES.find(([, path]) => path !== '/' && location.pathname.startsWith(path))?.[0] ?? 'today',
     range: q.get('range') === 'day' ? 'day' : 'all',
     audience: q.get('audience') === 'internal' ? 'internal' : 'external',
+    platform: q.get('platform') === 'ios' ? 'ios' : q.get('platform') === 'all' ? 'all' : 'android',
     version: /^\d+(\.\d+){0,3}$/.test(version) ? version : 'all',
     source: q.get('source') || 'all',
     user: q.get('user'),
@@ -40,6 +41,7 @@ function urlOf(v: View) {
   const q = new URLSearchParams();
   if (v.range !== 'all') q.set('range', v.range);
   if (v.audience !== 'external') q.set('audience', v.audience);
+  if (v.platform !== 'android') q.set('platform', v.platform);
   if (v.version !== 'all') q.set('version', v.version);
   if (v.source !== 'all') q.set('source', v.source);
   if (v.user) q.set('user', v.user);
@@ -84,7 +86,7 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [, tick] = useState(0);
   const request = useRef(0);
-  const { audience, version, source } = view;
+  const { audience, platform, version, source } = view;
 
   useEffect(() => {
     const back = () => setView(readView());
@@ -101,8 +103,8 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
 
   const load = useCallback(async () => {
     const id = ++request.current;
-    const q = new URLSearchParams({ audience, version, source });
-    const mine = (b: Board | null) => (b && b.audience === audience && b.version === version && b.source === source ? b : null);
+    const q = new URLSearchParams({ audience, platform, version, source });
+    const mine = (b: Board | null) => (b && b.audience === audience && b.platform === platform && b.version === version && b.source === source ? b : null);
     // First paint: the last numbers this browser saw, then the new ones. Never numbers for another choice.
     setData((cur) => {
       if (mine(cur)) return cur;
@@ -129,7 +131,7 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       if (id === request.current) setError(e instanceof Error ? e.message : 'Could not load the numbers.');
     }
-  }, [audience, version, source, onSignedOut]);
+  }, [audience, platform, version, source, onSignedOut]);
 
   useEffect(() => {
     load();
@@ -178,6 +180,8 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
         <div className="side-foot">
           <div className="menu-label">Who is counted</div>
           <div className="side-pick">
+            <Seg<PlatformPick> label="Kind of phone" value={platform} onChange={(p) => change({ platform: p, version: 'all', source: 'all', user: null })}
+              options={[['android', `Android${data ? ` ${int(data.platforms.android)}` : ''}`], ['ios', `iPhone${data ? ` ${int(data.platforms.ios)}` : ''}`], ['all', 'Both']]} />
             <Seg<Audience> label="Who is counted" value={audience} onChange={(a) => change({ audience: a, user: null })} options={[['external', 'Real people'], ['internal', 'Our team']]} />
             <select value={version} onChange={(e) => change({ version: e.target.value })} aria-label="App version">
               <option value="all">All app versions</option>
@@ -209,8 +213,10 @@ function Shell({ onSignedOut }: { onSignedOut: () => void }) {
           {error && <div className="banner" role="alert">{data ? `Showing the last good numbers. ${error}` : error}</div>}
           {!error && data?.stale && <div className="banner calm">Some numbers may be a few minutes old. The next refresh tries again.</div>}
           {source !== 'all' && <div className="banner calm">{source.startsWith('-') ? `Leaving out people from “${picked}”.` : `Showing only people from “${picked}”.`} “Happening now” still shows everyone. <button type="button" className="go" onClick={() => change({ source: 'all' })}>Show all sources</button></div>}
+          {platform === 'ios' && data && !data.iphoneFrom && <div className="banner calm">Keefie is not on the App Store yet, so every iPhone here is one of our testers. {audience === 'external' ? <>They are under “Our team”. <button type="button" className="go" onClick={() => change({ audience: 'internal' })}>Show our testers</button></> : 'Real people show up from the day it is released.'}</div>}
+          {data && data.platforms.unknown > 0 && <div className="banner" role="alert">{plural(data.platforms.unknown, 'person’s', 'people’s')} kind of phone is not known. They are only counted under “Both”, not under Android or iPhone.</div>}
           {!props && !error && <><Skel h={44} w={300} /><Skel h={300} /><Skel h={180} /></>}
-          {props && view.page === 'today' && <TodayPage {...props} audience={audience} />}
+          {props && view.page === 'today' && <TodayPage {...props} audience={audience} platform={platform} />}
           {props && view.page === 'onboarding' && <OnboardingPage {...props} />}
           {props && view.page === 'overlay' && <OverlayPage {...props} />}
           {props && view.page === 'inapp' && <InAppPage {...props} />}
