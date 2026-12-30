@@ -9,7 +9,7 @@ const MIN = 60_000;
 const at = (minAgo: number) => new Date(NOW - minAgo * MIN).toISOString();
 type Ev = Dataset['overlay'][number];
 const ev = (minAgo: number, action: string, x: Partial<Ev> = {}): Ev => ({ id: 'u1', ts: at(minAgo), action, status: action === 'draft' ? 'ok' : '', app: 'com.whatsapp', latency: action === 'draft' ? 1200 : null, cost: null, panel: '', ...x });
-const phone = (minAgo: number, event: string, d: Record<string, unknown>): PhoneEvent => ({ id: 'u1', install: 'i1', ts: at(minAgo), event, team: false, version: '1.3.6', screen: null, permission: null, granted: null, d });
+const phone = (minAgo: number, event: string, d: Record<string, unknown>): PhoneEvent => ({ id: 'u1', install: 'i1', ts: at(minAgo), event, team: false, platform: 'android' as const, version: '1.3.6', screen: null, permission: null, granted: null, d });
 const visits = (overlay: Ev[], p: PhoneEvent[] = [], sessions: Dataset['sessions'] = []) => buildVisits({ overlay, phone: p, sessions });
 
 test('quantile interpolates', () => {

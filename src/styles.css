@@ -426,3 +426,9 @@ dialog .close { float: inline-end; }
 .login .err { color: var(--red); font-size: 13px; margin-top: 12px; }
 
 .fate { margin-bottom: 14px; }
+
+/* From phones to people (Users) */
+.sum { width: 100%; max-width: 560px; border-collapse: collapse; font-size: 14px; }
+.sum th { padding: 8px 0; text-align: left; font-size: 14px; font-weight: 400; letter-spacing: 0; text-transform: none; background: none; border-color: var(--line); color: var(--soft); }
+.sum td { padding: 8px 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sum .total th, .sum .total td { border-top: 1px solid var(--line); font-weight: 600; color: var(--ink); }

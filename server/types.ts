@@ -2,6 +2,10 @@
  * One event from the phone (our own ledger), for the setup path, bubble opens and phone-side failures.
  * Codes, counts and ids only: never text, titles or phone numbers.
  */
+/** 'unknown' is never guessed away: it has its own count and a warning, and is only part of 'all'. */
+export type Platform = 'android' | 'ios' | 'unknown';
+export type PlatformPick = 'android' | 'ios' | 'all';
+
 export interface PhoneEvent {
   /** The account, or null for a phone that has not signed in. */
   id: string | null;
@@ -9,6 +13,7 @@ export interface PhoneEvent {
   install: string;
   ts: string;
   event: string;
+  platform: Platform;
   /** Sent by a team or store-review phone. */
   team: boolean;
   version: string | null;
@@ -29,8 +34,17 @@ export interface Dataset {
   countFrom?: string;
   /** returning = an account created before COUNT_FROM that was active after it (active, never a signup). */
   people: { id: string; name: string | null; signupAt: string; team: boolean; returning?: boolean }[];
-  /** Accounts that are not a person on Android (Google's test phones, iPhone only): counted nowhere. */
+  /** Accounts made by Google's test phones: counted nowhere. */
   notPeople?: string[];
+  /** Phones that opened Keefie for the first time and are counted nowhere: test phones, and accounts since deleted. */
+  notCounted?: { install: string; ts: string; platform: Platform; why: 'robot' | 'gone' }[];
+  /** When the iPhone app went on the App Store. null = not yet, so every iPhone is one of our testers. */
+  iphoneFrom: string | null;
+  /**
+   * What each account's own phones said they are, every change, oldest first. Also from before counting started: it says
+   * which phone someone is on, it counts nothing.
+   */
+  phoneKinds: Map<string, { at: number; platform: 'android' | 'ios' }[]>;
   /** Hourly activity counts per user and surface. */
   activity: { id: string; hour: string; surface: 'overlay' | 'app'; n: number }[];
   /** One row per overlay_used event (draft, inserted, copied, sent, closed, ...). */

@@ -1,18 +1,28 @@
 /**
- * Phones that are not a person on Android (24 Dec 2026). Every upload to Google Play is opened by Google's own test
+ * Phones that are not one more person (24 Dec 2026). Every upload to Google Play is opened by Google's own test
  * phones, some of them signed in, and each one looked like a new install that gave up.
  */
 
 /** Google Play's test phones name themselves this. The phone people buy is sold under IN20xx model numbers. */
 const PLAY_TEST_MODELS = new Set(['oneplus8pro']);
 
+import type { Platform } from './types';
+
 type Details = Record<string, unknown>;
 
 export const isPlayTestPhone = (d: Details | null | undefined): boolean =>
   typeof d?.device_model === 'string' && PLAY_TEST_MODELS.has(d.device_model.toLowerCase());
 
-/** This dashboard is Android only: an iPhone build being tried out is not an Android install. */
-export const isIphone = (d: Details | null | undefined): boolean => d?.platform === 'ios';
+/** What the phone says it is. Nothing else is taken as proof. */
+export const platformIn = (d: Details | null | undefined): Platform => (d?.platform === 'ios' || d?.platform === 'android' ? d.platform : 'unknown');
+
+/** iPhones that first showed up before the App Store release: the only way to get the app then was from us. */
+export function iphoneTesters(rows: { install: string; ts: string; platform: Platform }[], storeFrom: string | null | undefined): Set<string> {
+  const from = storeFrom ? Date.parse(storeFrom) : Infinity;
+  const first = new Map<string, number>();
+  for (const r of rows) if (r.platform === 'ios') first.set(r.install, Math.min(first.get(r.install) ?? Infinity, Date.parse(r.ts)));
+  return new Set([...first].filter(([, at]) => at < from).map(([install]) => install));
+}
 
 type Row = { install: string; id: string | null; ts: string; d: Details };
 const NEAR_MS = 6 * 60 * 60_000;

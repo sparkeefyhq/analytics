@@ -15,6 +15,8 @@ function dataset(): Dataset {
     generatedAt: new Date(NOW).toISOString(),
     sourceError: null,
     dataStart: '2026-09-11',
+    iphoneFrom: null,
+    phoneKinds: new Map(),
     people: [
       { id: 'old-quiet', name: 'A', signupAt: '2026-10-01T00:00:00.000Z', team: false },
       { id: 'old-back', name: 'B', signupAt: '2026-10-02T00:00:00.000Z', team: false },
@@ -76,7 +78,7 @@ test('quiet old accounts disappear; returning ones count as active but never as 
   assert.deepEqual(d.onboarding.map((r) => r.id), ['new']);
   assert.deepEqual(d.versions.map((r) => r.id), ['new']);
 
-  const s = computeBoard(d, { audience: 'external', version: 'all' }, NOW);
+  const s = computeBoard(d, { audience: 'external', version: 'all', platform: 'all' }, NOW);
   assert.equal(s.users.length, 2);
   assert.equal(s.retention.active.today, 2); // the returning user and the new one
   assert.equal(s.retention.active.month, 2);
@@ -88,9 +90,9 @@ test('quiet old accounts disappear; returning ones count as active but never as 
 
 test('a phone installed before the reset is never a new install, even when it keeps sending', () => {
   const d = dataset();
-  const e = (install: string, ts: string, event: string, screen: string | null = null) => ({ id: null, install, ts, event, team: false, version: '1.3.6', screen, permission: null, granted: null, d: {} });
+  const e = (install: string, ts: string, event: string, screen: string | null = null) => ({ id: null, install, ts, event, team: false, platform: 'android' as const, version: '1.3.6', screen, permission: null, granted: null, d: {} });
   d.phone = [e('i-old', before, 'first_open'), e('i-old', afterTs, 'screen_viewed', 'Welcome'), e('i-new', afterTs, 'first_open'), e('i-new', afterTs, 'screen_viewed', 'Welcome')];
-  const s = computeBoard(applyCountFrom(d, CUT), { audience: 'external', version: 'all' }, NOW);
+  const s = computeBoard(applyCountFrom(d, CUT), { audience: 'external', version: 'all', platform: 'all' }, NOW);
   assert.equal(s.neverSignedIn, 1);
   assert.equal(s.onboarding.all.started, 1);
 });
@@ -138,9 +140,9 @@ test('an older account back after the reset is counted as active even when only 
   const BACK = 'dddddddd-0000-4000-8000-00000000000d';
   d.people.push({ id: BACK, name: 'Back', signupAt: before, team: false });
   d.phone = [{ id: BACK, install: 'i-back', ts: afterTs, event: 'first_open' }, { id: BACK, install: 'i-back', ts: afterTs, event: 'screen_viewed' }]
-    .map((e) => ({ ...e, team: false, version: '1.3.6', screen: null, permission: null, granted: null, d: {} }));
-  const plain = computeBoard(applyCountFrom(dataset(), CUT), { audience: 'external', version: 'all' }, NOW);
-  const s = computeBoard(applyCountFrom(d, CUT), { audience: 'external', version: 'all' }, NOW);
+    .map((e) => ({ ...e, team: false, platform: 'android' as const, version: '1.3.6', screen: null, permission: null, granted: null, d: {} }));
+  const plain = computeBoard(applyCountFrom(dataset(), CUT), { audience: 'external', version: 'all', platform: 'all' }, NOW);
+  const s = computeBoard(applyCountFrom(d, CUT), { audience: 'external', version: 'all', platform: 'all' }, NOW);
   assert.equal(s.users.find((u) => u.id === BACK)?.returning, true);
   assert.equal(s.retention.active.today, plain.retention.active.today + 1);
   assert.equal(s.today.path[0].n, plain.today.path[0].n); // a reinstall, not a new install

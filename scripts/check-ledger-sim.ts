@@ -16,7 +16,7 @@ const dump = JSON.parse(readFileSync(process.argv[2]!, 'utf8')) as {
 const cfg = {
   posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '',
   backendUrl: '', backendAdminKey: '', teamIds: new Set<string>(), excludedIds: new Set<string>(),
-  dataStart: '2026-09-11', countFrom: null,
+  dataStart: '2026-09-11', countFrom: null, iphoneFrom: null,
 };
 const t0 = performance.now();
 resetLedger();
@@ -26,7 +26,7 @@ const raw = withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v
 const now = Date.now();
 const backend = { members: dump.userIds.map((id) => ({ id, firstOpen: new Date(now - 3_600_000).toISOString(), name: null })), facts: [], overlay: [] };
 const data = assemble(cfg, '2026-09-11', backend, raw, { posthogAt: null, backendAt: new Date(now).toISOString(), error: null, ledgerFrom: v.funnelFrom });
-const board = computeBoard(data, { audience: 'external', version: 'all' }, now);
+const board = computeBoard(data, { audience: 'external', version: 'all', platform: 'all' }, now);
 const ms = Math.round(performance.now() - t0);
 
 const done = (data.onboarding ?? []).filter((s) => s.screen === 'done').length;

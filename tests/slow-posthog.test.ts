@@ -20,7 +20,7 @@ test('a PostHog that never answers does not hold up the page', async () => {
   try {
     const cfg = {
       backendUrl: 'http://backend.test', backendAdminKey: 'k', posthogHost: 'http://posthog.test', posthogProjectId: '1', posthogApiKey: 'k',
-      posthogProjectApiKey: '', posthogIngestHost: 'http://posthog.test', dataStart: '2026-09-11', countFrom: null, excludedIds: new Set(), teamIds: new Set(),
+      posthogProjectApiKey: '', posthogIngestHost: 'http://posthog.test', dataStart: '2026-09-11', countFrom: null, iphoneFrom: null, excludedIds: new Set(), teamIds: new Set(),
     } as unknown as Config;
     const began = Date.now();
     const data = await getDataset(cfg);

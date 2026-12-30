@@ -2,8 +2,10 @@ import { buildVisits } from '../server/visits';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { computeBoard, computePerson } from '../server/board';
+import { IPHONE_FROM, iphoneFrom } from '../server/config';
+import { platformAsked } from '../server/handler';
 import { applyCountFrom } from '../server/count-from';
-import { assemble, classOf, withLedger } from '../server/dataset';
+import { assemble, classOf, platformOf, withLedger } from '../server/dataset';
 import { applyPage, ledgerView, resetLedger } from '../server/ledger';
 import { notNew, startedFresh } from '../server/phones';
 import { findProblems, type Signals } from '../server/problems';
@@ -25,11 +27,11 @@ let n = 0;
 const row = (cols: string[], r: Record<string, unknown>) => cols.map((c) => ({ id: `r${++n}`, tc: 'external', recorded: r.at, ...r } as Record<string, unknown>)[c] ?? null);
 
 type Phone = (install: string, maker: string, extra?: Record<string, unknown>) => (at: string, event: string, r?: Record<string, unknown>, d?: Record<string, unknown>, user?: string | null) => unknown;
-function load(from: string | null = START, more: (phone: Phone) => void = () => {}, extraMembers: string[][] = []) {
+function load(from: string | null = START, more: (phone: Phone) => void = () => {}, extraMembers: string[][] = [], iphoneFrom: string | null = null) {
   const funnel: unknown[][] = [];
   const overlay: unknown[][] = [];
   const phone = (install: string, maker: string, extra: Record<string, unknown> = {}) => (at: string, event: string, r: Record<string, unknown> = {}, d: Record<string, unknown> = {}, user: string | null = null) =>
-    funnel.push(row(FC, { distinct: user ?? `anon_${install}`, user, event, at, appVersion: '1.3.6', ...r, details: { install_id: install, device_maker: maker, ...extra, ...d } }));
+    funnel.push(row(FC, { distinct: user ?? `anon_${install}`, user, event, at, appVersion: '1.3.6', ...r, details: { platform: 'android', install_id: install, device_maker: maker, ...extra, ...d } }));
   const view = (p: ReturnType<typeof phone>, at: string, screen: string, ms: number | null = null, user: string | null = null) => {
     p(at, 'screen_viewed', { screen }, {}, user);
     if (ms !== null) p(new Date(Date.parse(at) + ms).toISOString(), 'screen_left', { screen }, { duration_ms: ms, exit: 'next' }, user);
@@ -64,7 +66,7 @@ function load(from: string | null = START, more: (phone: Phone) => void = () => 
   e(day2('11:50'), 'first_open'); view(e, day2('11:50'), 'IntroVideo', 5_000); view(e, day2('11:55'), 'Permissions');
   // A team test phone, before and after sign-in; and an older account back from before the start.
   const t = phone('it', 'google', { test_device: true });
-  funnel.push(row(FC, { distinct: 'anon_it2', event: 'first_open', at: day2('08:00'), tc: 'internal', details: { install_id: 'it2', test_device: true } }));
+  funnel.push(row(FC, { distinct: 'anon_it2', event: 'first_open', at: day2('08:00'), tc: 'internal', details: { platform: 'android', install_id: 'it2', test_device: true } }));
   t(day2('08:00'), 'first_open'); t(day2('08:01'), 'login_completed', {}, {}, TEAM); use(TEAM, day2('08:10'), 'draft', { panel: 't1' });
   phone('io', 'oppo')(day2('08:30'), 'app_open', {}, {}, OLD);
   more(phone);
@@ -76,12 +78,12 @@ function load(from: string | null = START, more: (phone: Phone) => void = () => 
   applyPage({ until: day2('12:00'), more: false, columns: { overlay: OC, funnel: FC, links: ['distinct', 'user', 'recorded'] }, overlay, funnel, links: [] });
   const v = ledgerView();
   const members = [[ASHA, 'Asha', day1('10:03')], [BO, 'Bo', day1('12:03')], [CHI, 'Chi', day2('09:52')], [OLD, 'Old', '2026-11-10T00:00:00.000Z'], [TEAM, 'Tee', day2('08:01')], ...extraMembers].map(([i, name, firstOpen]) => ({ id: i, name, firstOpen }));
-  const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([TEAM]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: from };
+  const cfg = { posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '', backendUrl: '', backendAdminKey: '', teamIds: new Set([TEAM]), excludedIds: new Set<string>(), dataStart: '2026-09-11', countFrom: from, iphoneFrom };
   const overlayCalls = [{ user: ASHA, at: day1('11:00'), request: 'q1', ok: true, latency: 1400, cost: 0.002 }, { user: ASHA, at: day2('09:00'), request: 'q2', ok: true, latency: 1400, cost: 0.004 }];
   const data = assemble(cfg, '2026-09-11', { members, facts: [], overlay: overlayCalls }, withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), { posthogAt: null, backendAt: day2('12:00'), error: null, ledgerFrom: v.funnelFrom, newestAt: day2('11:55') });
   return applyCountFrom(data, from);
 }
-const board = (from?: string | null) => computeBoard(load(from), { audience: 'external', version: 'all' }, NOW);
+const board = (from?: string | null) => computeBoard(load(from), { audience: 'external', version: 'all', platform: 'android' }, NOW);
 
 test('Today: the path from install to using it again, including people who never signed in', () => {
   const b = board();
@@ -212,14 +214,14 @@ test('one person: their steps in order, never what they wrote', () => {
 
 test('a returning person\'s phone is named properly, with its model', () => {
   const data = load();
-  data.phone!.push({ id: OLD, install: 'io', ts: day2('08:31'), event: 'screen_viewed', team: false, version: '1.3.6', screen: 'Home', permission: null, granted: null, d: { device_maker: 'samsung', device_model: 'SM-A528B' } });
+  data.phone!.push({ id: OLD, install: 'io', ts: day2('08:31'), event: 'screen_viewed', team: false, platform: 'android' as const, version: '1.3.6', screen: 'Home', permission: null, granted: null, d: { device_maker: 'samsung', device_model: 'SM-A528B' } });
   assert.equal(computePerson(data, OLD, NOW)!.phone, 'Samsung SM-A528B');
 });
 
 test('the add person steps count once as "Add a person", and only after Home', () => {
   const data = load();
-  const view = (id: string, at: string, screen: string) => ({ id, install: `i-${id}`, ts: day2(at), event: 'screen_viewed', team: false, version: '1.3.6', screen, permission: null, granted: null, d: {} });
-  const row = () => computeBoard(data, { audience: 'external', version: 'all' }, NOW).inapp.all.screens.find((s) => s.label === 'Add a person');
+  const view = (id: string, at: string, screen: string) => ({ id, install: `i-${id}`, ts: day2(at), event: 'screen_viewed', team: false, platform: 'android' as const, version: '1.3.6', screen, permission: null, granted: null, d: {} });
+  const row = () => computeBoard(data, { audience: 'external', version: 'all', platform: 'android' }, NOW).inapp.all.screens.find((s) => s.label === 'Add a person');
   data.phone = [view(OLD, '08:31', 'PersonName')];
   assert.equal(row(), undefined);
   data.phone = [view(OLD, '08:30', 'Home'), view(OLD, '08:31', 'RelationshipSelect'), view(OLD, '08:32', 'PersonName'), view(OLD, '08:33', 'Traits')];
@@ -227,7 +229,7 @@ test('the add person steps count once as "Add a person", and only after Home', (
 });
 
 test('our own team and test phones are only under "Our team"', () => {
-  const b = computeBoard(load(), { audience: 'internal', version: 'all' }, NOW);
+  const b = computeBoard(load(), { audience: 'internal', version: 'all', platform: 'android' }, NOW);
   assert.deepEqual(b.users.map((u) => u.name), ['Tee']);
   assert.equal(b.today.path[0].n, 2); // the signed-in one and the one before sign-in
   assert.equal(b.overlay.all.taps, 1);
@@ -246,19 +248,94 @@ const visitors = (phone: Phone) => {
 };
 const visitorAccounts = [[ROBOT, 'Robot', day2('09:03')], [IPHONE, 'Apple', day2('09:12')]];
 
-test('Google Play\'s own test phones and iPhones change no number anywhere', () => {
+test('Google Play\'s own test phones and iPhones change no Android number', () => {
   for (const audience of ['external', 'internal'] as const) {
-    const pick = { audience, version: 'all' };
-    assert.deepEqual(computeBoard(load(START, visitors, visitorAccounts), pick, NOW), computeBoard(load(), pick, NOW));
+    const pick = { audience, version: 'all', platform: 'android' };
+    // How many phones there were in all is told on purpose; everything else stays the same.
+    const same = (d: ReturnType<typeof load>) => { const { counting, platforms, ...b } = computeBoard(d, { ...pick, platform: 'android' }, NOW); return { ...b, people: counting.people, android: platforms.android }; };
+    assert.deepEqual(same(load(START, visitors, visitorAccounts)), same(load()));
   }
   const data = load(START, visitors, visitorAccounts);
-  assert.deepEqual([...data.notPeople!].sort(), [ROBOT, IPHONE].sort());
-  assert.deepEqual(['anon_r1', 'anon_i1', ROBOT, IPHONE].map(classOf), ['excluded', 'excluded', 'excluded', 'excluded']);
+  assert.deepEqual(data.notPeople, [ROBOT]);
+  assert.deepEqual(['anon_r1', 'anon_i1', ROBOT, IPHONE].map(classOf), ['excluded', 'team', 'excluded', 'team']);
+  assert.deepEqual(['anon_i1', IPHONE, 'anon_ia', ASHA].map(platformOf), ['ios', 'ios', 'android', 'android']);
+});
+
+test('before the App Store release every iPhone is one of our testers, after it a real person', () => {
+  const on = (iphoneFrom: string | null, audience: 'external' | 'internal', platform: 'android' | 'ios' | 'all') => computeBoard(load(START, visitors, visitorAccounts, iphoneFrom), { audience, version: 'all', platform }, NOW);
+  assert.deepEqual([on(null, 'external', 'ios').counting.people, on(null, 'internal', 'ios').users.map((u) => u.name)], [0, ['Apple']]);
+  const released = on(START, 'external', 'ios');
+  assert.deepEqual([released.platforms, released.usersTotal, released.neverSignedIn], [{ unknown: 0, android: 6, ios: 2 }, 1, 1]);
+  assert.equal(on(START, 'external', 'all').counting.people, 8);
+  assert.equal(on(START, 'external', 'android').counting.people, 6);
+  assert.deepEqual(on(START, 'internal', 'ios').users, []);
+});
+
+test('someone on both kinds of phone: each thing they did belongs to the phone they were on', () => {
+  const both = (phone: Phone) => { const i = phone('i3', 'Apple', { platform: 'ios' }); i(day2('10:30'), 'first_open', { appVersion: '1.0' }); i(day2('10:31'), 'login_completed', { appVersion: '1.0' }, {}, ASHA); };
+  const on = (platform: 'android' | 'ios' | 'all') => computeBoard(load(START, both, [], START), { audience: 'external', version: 'all', platform }, NOW);
+  // Asha sent one chat on day 1 (Android) and two on day 2 after moving to the iPhone.
+  assert.deepEqual([on('all'), on('android'), on('ios')].map((b) => b.inapp.all.messages), [3, 1, 2]);
+  assert.deepEqual([on('all'), on('android'), on('ios')].map((b) => b.overlay.all.taps), [4, 4, 0]);
+  // One person: new once, on Android, and never a second install.
+  assert.deepEqual([on('all'), on('android'), on('ios')].map((b) => b.today.path[0].n), [5, 5, 0]);
+  assert.deepEqual([on('all'), on('android'), on('ios')].map((b) => b.counting.people), [6, 6, 1]);
+});
+
+test('a phone that does not say what it is counts as unknown, never as Android', () => {
+  const odd = '7a000000-0000-4000-8000-0000000000b1';
+  const more = (phone: Phone) => {
+    const p = phone('odd', 'Nokia', { platform: undefined }); p(day2('08:15'), 'first_open'); p(day2('08:16'), 'login_completed', {}, {}, odd);
+    phone('odd2', 'Nokia', { platform: 'web' })(day2('08:20'), 'first_open');
+  };
+  const on = (platform: 'android' | 'ios' | 'all') => computeBoard(load(START, more, [[odd, 'Odd', day2('08:16')]], START), { audience: 'external', version: 'all', platform }, NOW);
+  assert.deepEqual(on('android').platforms, { unknown: 2, android: 6, ios: 0 });
+  assert.deepEqual([on('android'), on('ios'), on('all')].map((b) => b.counting.people), [6, 0, 8]);
+  assert.equal(platformOf(odd), 'unknown');
+});
+
+test('someone whose phone named itself only before the start is not unknown', () => {
+  // The older account opened the app on Android before the start; since then only its bubble has been heard from.
+  const more = (phone: Phone) => phone('io2', 'oppo')('2026-12-20T10:00:00.000Z', 'app_open', {}, {}, CHI2);
+  const CHI2 = '7a000000-0000-4000-8000-0000000000c1';
+  const data = load(START, more, [[CHI2, 'Back', '2026-12-01T00:00:00.000Z']]);
+  assert.equal(data.phone!.some((e) => e.id === CHI2), false);
+  data.people.push({ id: CHI2, name: 'Back', signupAt: '2026-12-01T00:00:00.000Z', team: false, returning: true });
+  data.overlay.push({ id: CHI2, ts: day2('09:30'), action: 'draft', status: 'ok', app: 'com.whatsapp', latency: 900, cost: null, panel: 'z' });
+  const b = computeBoard(data, { audience: 'external', version: 'all', platform: 'android' }, NOW);
+  assert.equal(b.platforms.unknown, 0);
+  assert.equal(b.users.find((u) => u.id === CHI2)?.times, 1);
+});
+
+test('a wrong setting or request is refused, not guessed', () => {
+  assert.equal(iphoneFrom(undefined), IPHONE_FROM);
+  assert.equal(iphoneFrom(START), START);
+  assert.throws(() => iphoneFrom('5 Jan at noon-ish'));
+  const asked = (q: string) => platformAsked(new URL(`https://x.test/api/dashboard${q}`));
+  assert.deepEqual(['', '?platform=iphone', '?platform=ios', '?platform=all'].map(asked), [null, null, 'ios', 'all']);
+});
+
+test('from phones to people: every step adds up to the number on the page', () => {
+  const again = (phone: Phone) => {
+    visitors(phone);
+    const v = { device_model: 'V9', os_version: '15' }; // installed twice within minutes
+    phone('v1', 'vivo', v)(day2('07:00'), 'first_open'); phone('v2', 'vivo', v)(day2('07:03'), 'first_open');
+    phone('gone', 'oppo')(day2('07:30'), 'first_open', {}, {}, '7a000000-0000-4000-8000-0000000000a9');
+  };
+  for (const platform of ['android', 'ios', 'all'] as const) {
+    const b = computeBoard(load(START, again, visitorAccounts, START), { audience: 'external', version: 'all', platform }, NOW);
+    const c = b.counting;
+    assert.equal(c.opened - c.robots - c.ours - c.gone - c.again + c.noOpen, c.new);
+    assert.equal(c.new + c.before, c.people);
+    assert.equal(b.usersTotal + b.neverSignedIn, c.people);
+  }
+  const c = computeBoard(load(START, again, visitorAccounts), { audience: 'external', version: 'all', platform: 'android' }, NOW).counting;
+  assert.deepEqual(c, { opened: 12, robots: 2, ours: 2, gone: 1, again: 1, new: 6, noOpen: 0, before: 1, people: 7, quick: 1 });
 });
 
 test('someone with an iPhone and an Android phone still counts, and so does a real OnePlus 8 Pro', () => {
   const both = (phone: Phone) => { phone('i3', 'Apple', { platform: 'ios' })(day2('09:10'), 'app_open', {}, {}, ASHA); phone('op', 'OnePlus', { device_model: 'IN2023' })(day2('09:20'), 'first_open'); };
-  const b = computeBoard(load(START, both), { audience: 'external', version: 'all' }, NOW);
+  const b = computeBoard(load(START, both), { audience: 'external', version: 'all', platform: 'android' }, NOW);
   assert.equal(b.today.path[0].n, 6);
   assert.ok(b.users.some((u) => u.name === 'Asha'));
 });
@@ -284,7 +361,7 @@ test('a wiped phone of ours that never signed in is ours; the same model on anot
     phone('w2', 'samsung', galaxy)(day1('09:00'), 'first_open'); // the day before: someone else
     phone('w3', 'samsung', { ...galaxy, os_version: '33' })(day2('09:00'), 'first_open'); // another Android: someone else
   };
-  const count = (audience: 'external' | 'internal') => computeBoard(load(START, more), { audience, version: 'all' }, NOW).today.path[0].n;
+  const count = (audience: 'external' | 'internal') => computeBoard(load(START, more), { audience, version: 'all', platform: 'android' }, NOW).today.path[0].n;
   assert.deepEqual([count('external'), count('internal')], [5 + 2, 2 + 1]);
   assert.deepEqual(['anon_w1', 'anon_w2', 'anon_w3'].map(classOf), ['team', 'real', 'real']);
 });
@@ -293,7 +370,7 @@ test('a reply Keefie turned down is not "the server was waking up"', () => {
   const at = day2('09:30');
   const tap = (reason: string, status: string | null) => buildVisits({
     sessions: [], overlay: status ? [{ id: BO, ts: at, action: 'draft', status, app: 'com.whatsapp', latency: null, cost: null, panel: 'p' }] : [],
-    phone: [{ id: BO, install: 'ib', ts: at, event: 'overlay_reply_failed', team: false, version: '1.3.7', screen: null, permission: null, granted: null, d: { panel: 'p', reason } }],
+    phone: [{ id: BO, install: 'ib', ts: at, event: 'overlay_reply_failed', team: false, platform: 'android' as const, version: '1.3.7', screen: null, permission: null, granted: null, d: { panel: 'p', reason } }],
   })[0].reason;
   assert.deepEqual([tap('sleeping', 'failed'), tap('sleeping', null), tap('offline', 'failed'), tap('sleeping', 'limit_reached')], ['server', 'sleeping', 'offline', 'limit']);
 });
@@ -314,7 +391,7 @@ test('put in a chat is not sent: sent only when it was seen, and never for a rep
 });
 
 test('coming back to Home inside the app is not opening the app again', () => {
-  const home = (at: string) => ({ id: OLD, install: 'io', ts: day2(at), event: 'app_open', team: false, version: '1.3.7', screen: null, permission: null, granted: null, d: {} });
+  const home = (at: string) => ({ id: OLD, install: 'io', ts: day2(at), event: 'app_open', team: false, platform: 'android' as const, version: '1.3.7', screen: null, permission: null, granted: null, d: {} });
   const data = load();
   data.phone = ['08:31', '08:33', '08:37', '08:55'].map(home);
   const opened = computePerson(data, OLD, NOW)!.timeline.filter((i) => i.text === 'Opened the app');
@@ -325,7 +402,7 @@ test('a reached limit is part of the tap it stopped, not another tap', () => {
   // As app 1.3.6 and 1.3.7 send it: no panel id on limit_reached.
   const data = load();
   const at = (s: number) => new Date(Date.parse(day2('08:40')) + s * 1000).toISOString();
-  const phone = (s: number, event: string, d: Record<string, unknown>) => ({ id: OLD, install: 'io', ts: at(s), event, team: false, version: '1.3.7', screen: null, permission: null, granted: null, d });
+  const phone = (s: number, event: string, d: Record<string, unknown>) => ({ id: OLD, install: 'io', ts: at(s), event, team: false, platform: 'android' as const, version: '1.3.7', screen: null, permission: null, granted: null, d });
   const before = buildVisits(data).length;
   data.phone = [...(data.phone ?? []), phone(0, 'overlay_opened', { panel: 'L1', app: 'com.whatsapp' }), phone(2, 'limit_reached', { surface: 'overlay' })];
   const now = buildVisits(data);
@@ -343,7 +420,7 @@ test('Onboarding and Today agree on who finished setup, also when an old app nev
     z(day2('07:00'), 'first_open'); z(day2('07:01'), 'onboarding_step', { screen: 'IntroVideo' }); z(day2('07:02'), 'onboarding_step', { screen: 'StartJourney' });
     z(day2('07:03'), 'login_completed', {}, {}, ZED); z(day2('07:30'), 'overlay_opened', {}, { app: 'com.whatsapp', panel: 'z1' }, ZED);
   };
-  const b = computeBoard(load(START, add, [[ZED, 'Zed', day2('07:03')]]), { audience: 'external', version: 'all' }, NOW);
+  const b = computeBoard(load(START, add, [[ZED, 'Zed', day2('07:03')]]), { audience: 'external', version: 'all', platform: 'android' }, NOW);
   const o = b.onboarding.all;
   assert.equal(o.finished, b.today.path.find((s) => s.key === 'setup')!.n);
   assert.equal(o.finished, 3);
@@ -366,9 +443,9 @@ test('day zero: a reset at this moment leaves every number at zero and nothing b
 
 test('signing out and in again, or reinstalling with an old account, is not a new install', () => {
   const data = load();
-  const e = (install: string, user: string, at: string, event: string) => ({ id: user, install, ts: at, event, team: false, version: '1.3.6', screen: null, permission: null, granted: null, d: {} });
+  const e = (install: string, user: string, at: string, event: string) => ({ id: user, install, ts: at, event, team: false, platform: 'android' as const, version: '1.3.6', screen: null, permission: null, granted: null, d: {} });
   data.phone!.push(e('after-sign-out', ASHA, day2('11:30'), 'app_open'), e('new-phone', ASHA, day2('11:40'), 'first_open'));
-  assert.equal(computeBoard(data, { audience: 'external', version: 'all' }, NOW).today.path[0].n, 5);
+  assert.equal(computeBoard(data, { audience: 'external', version: 'all', platform: 'android' }, NOW).today.path[0].n, 5);
 });
 
 const calm: Signals = {
@@ -406,7 +483,7 @@ test('problems: worst first, good news last, and the words carry the numbers', (
 });
 
 test('Source filter: only one source, or everyone but it; the two always add up to all', () => {
-  const pick = (source: string) => computeBoard(load(), { audience: 'external', version: 'all', source }, NOW);
+  const pick = (source: string) => computeBoard(load(), { audience: 'external', version: 'all', source, platform: 'android' }, NOW);
   const all = pick('all');
   const only = pick('Creator: link a');
   const without = pick('-Creator: link a');

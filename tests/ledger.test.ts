@@ -17,7 +17,7 @@ const t = (min: number) => new Date(Date.parse('2026-11-06T10:00:00Z') + min * 6
 const cfgFull = {
   posthogHost: '', posthogProjectId: '', posthogApiKey: '', posthogProjectApiKey: '', posthogIngestHost: '',
   backendUrl: '', backendAdminKey: '', teamIds: new Set<string>(), excludedIds: new Set<string>(),
-  dataStart: '2026-09-11', countFrom: COUNT_FROM,
+  dataStart: '2026-09-11', countFrom: COUNT_FROM, iphoneFrom: null,
 };
 
 const OCOLS = ['id', 'user', 'at', 'recorded', 'action', 'app', 'tc', 'status', 'latency', 'cost', 'panel', 'outcome', 'mood', 'moodApplied', 'refinement', 'relationship', 'option', 'taps', 'firstTry', 'used', 'drafts', 'durationMs', 'route', 'reason'];
@@ -101,7 +101,7 @@ test('dashboard numbers from the ledger say exactly what happened', () => {
     assemble(cfgFull, '2026-09-11', backend, raw, { posthogAt: null, backendAt: new Date(NOW).toISOString(), error: null, ledgerFrom: v.funnelFrom }),
     COUNT_FROM,
   );
-  const s = computeBoard(data, { audience: 'external', version: 'all' }, NOW);
+  const s = computeBoard(data, { audience: 'external', version: 'all', platform: 'all' }, NOW);
   // 3 taps, all answered; 2 used, 1 of them on the first try (A's chill draft).
   assert.deepEqual([s.overlay.all.taps, s.overlay.all.replies, s.overlay.all.used, s.overlay.all.first], [3, 3, 2, 1]);
   assert.equal(s.users.find((u) => u.id === A)?.used, 2);
@@ -132,7 +132,7 @@ test("6 Nov (john's case): every in-app message counts, including the ones Safet
     assemble(cfgFull, '2026-09-11', backend, raw, { posthogAt: null, backendAt: new Date(NOW).toISOString(), error: null, ledgerFrom: v.funnelFrom }),
     COUNT_FROM,
   );
-  const s = computeBoard(data, { audience: 'external', version: 'all' }, NOW).inapp.all;
+  const s = computeBoard(data, { audience: 'external', version: 'all', platform: 'all' }, NOW).inapp.all;
   assert.deepEqual([s.people, s.messages, s.answered, s.safety, s.failed], [1, 8, 2, 6, 0]);
 });
 
@@ -173,7 +173,7 @@ test('with thousands of people the list is cut, the counts are not', () => {
   applyPage({ until: t(1), more: false, columns: { overlay: OCOLS, funnel: FCOLS, links: [] }, overlay: [o(uid(7), 1, 'draft', { panel: 'z' })], funnel: [], links: [] });
   const v = ledgerView();
   const data = applyCountFrom(assemble(cfgFull, '2026-09-11', { members, facts: [], overlay: [] }, withLedger({ overlay: [], sessions: [], activity: [], steps: [] }, v), { posthogAt: null, backendAt: t(1), error: null, ledgerFrom: v.funnelFrom }), COUNT_FROM);
-  const b = computeBoard(data, { audience: 'external', version: 'all' }, NOW);
+  const b = computeBoard(data, { audience: 'external', version: 'all', platform: 'all' }, NOW);
   assert.deepEqual([b.users.length, b.usersTotal, Object.values(b.stages).reduce((a, n) => a + n, 0), b.stages.noreply], [5_000, 5_200, 5_200, 1]);
   assert.equal(b.users[0].id, uid(7)); // seen last, so first in the list
   assert.ok(JSON.stringify(b).length < 4_000_000);

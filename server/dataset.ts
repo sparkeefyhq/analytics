@@ -16,11 +16,11 @@ import { applyCountFrom } from './count-from';
 import type { Config } from './config';
 import { keepAlive } from './keep-alive';
 import { type LedgerView, ledgerError, ledgerMovedAt, ledgerView, refreshLedger } from './ledger';
-import { isIphone, isPlayTestPhone, ourWipedInstalls } from './phones';
+import { iphoneTesters, isPlayTestPhone, ourWipedInstalls, platformIn } from './phones';
 import { hogql, isRateLimit } from './posthog';
 import { oneReplyPerTurn } from './replies';
 import { type AccountClass, syncAccountClasses } from './posthog-sync';
-import type { Dataset, PhoneEvent } from './types';
+import type { Dataset, PhoneEvent, Platform } from './types';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -293,11 +293,12 @@ export function knownNames(): Map<string, string | null> {
   return new Map((state.backend?.data.members ?? []).map((m) => [m.id.toLowerCase(), m.name]));
 }
 
-/** Phone rows that are nobody on Android: test traffic, Google's own test phones and iPhones. */
-const NOT_COUNTED = new Set(['test', 'robot', 'iphone']);
+/** Phone rows that are nobody: test traffic and Google's own test phones. */
+const NOT_COUNTED = new Set(['test', 'robot']);
+let iphoneFrom: string | null = null;
 
 let accountClasses = new Map<string, AccountClass>();
-let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map<string, AccountClass> } | null = null;
+let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map<string, AccountClass>; platform: Map<string, Platform> } | null = null;
 
 /**
  * Real person, team or excluded, for an account id or for a phone that has not signed in, by the same rules as
@@ -306,23 +307,33 @@ let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map
  */
 export function classOf(id: string): AccountClass | null {
   const key = id.toLowerCase();
-  const account = accountClasses.get(key);
-  if (account) return account;
+  return accountClasses.get(key) ?? phones().of.get(key) ?? null;
+}
+
+/** The kind of phone an account, or a phone that has not signed in, was on last. */
+export function platformOf(id: string): Platform {
+  return phones().platform.get(id.toLowerCase()) ?? 'unknown';
+}
+
+function phones(): NonNullable<typeof phoneClasses> {
   const ledger = ledgerView();
   if (!phoneClasses || phoneClasses.readAt !== ledger.readAt || phoneClasses.accounts !== accountClasses) {
     const userOf = (f: { user: string | null; distinct: string }) => (f.user ?? ledger.links.get(f.distinct) ?? '').toLowerCase();
     const rows = phoneRows(ledger, userOf);
     const sent = ledger.funnel.filter((f) => f.event !== 'chat_turn');
     const of = new Map<string, AccountClass>();
+    const platform = new Map<string, Platform>();
+    const testers = iphoneTesters(rows, iphoneFrom);
     const wiped = ourWipedInstalls(rows, (r) => r.id !== null && accountClasses.get(r.id.toLowerCase()) === 'team');
     rows.forEach((r, i) => {
       const distinct = sent[i].distinct.toLowerCase();
-      const cls = (r.id && accountClasses.get(r.id.toLowerCase())) || (NOT_COUNTED.has(r.tc) ? 'excluded' : r.tc === 'internal' || r.d.test_device === true || wiped.has(r.install) ? 'team' : 'real');
+      const cls = (r.id && accountClasses.get(r.id.toLowerCase())) || (NOT_COUNTED.has(r.tc) ? 'excluded' : r.tc === 'internal' || r.d.test_device === true || wiped.has(r.install) || testers.has(r.install) ? 'team' : 'real');
+      if (r.platform !== 'unknown') for (const k of r.id ? [distinct, r.id.toLowerCase()] : [distinct]) platform.set(k, r.platform);
       if (cls !== 'real' || !of.has(distinct)) of.set(distinct, cls);
     });
-    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of };
+    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of, platform };
   }
-  return phoneClasses.of.get(key) ?? null;
+  return phoneClasses;
 }
 
 const ms = (ts: string) => Date.parse(ts.includes('T') || ts.includes('Z') ? ts : `${ts.replace(' ', 'T')}Z`);
@@ -394,18 +405,19 @@ function phoneRows(ledger: LedgerView, userOf: (f: { user: string | null; distin
   const sent = ledger.funnel.filter((f) => f.event !== 'chat_turn');
   // One event naming the phone is enough to know the whole install.
   const robots = new Set<string>();
-  const iphones = new Set<string>();
+  const kind = new Map<string, Platform>();
   for (const f of sent) {
     if (isPlayTestPhone(f.details)) robots.add(installOf(f));
-    if (isIphone(f.details)) iphones.add(installOf(f));
+    const says = platformIn(f.details);
+    if (says !== 'unknown') kind.set(installOf(f), says);
   }
   return sent
     .map((f) => {
       const install = installOf(f);
-      const tc = robots.has(install) ? 'robot' : iphones.has(install) ? 'iphone' : f.tc === 'internal' || f.tc === 'test' ? f.tc : '';
+      const tc = robots.has(install) ? 'robot' : f.tc === 'internal' || f.tc === 'test' ? f.tc : '';
       return {
         id: userOf(f) || owner.get(install)?.user || null,
-        install, ts: f.at, event: f.event, tc, version: f.appVersion,
+        install, platform: kind.get(install) ?? 'unknown', ts: f.at, event: f.event, tc, version: f.appVersion,
         screen: f.screen, permission: f.permission, granted: f.granted, d: f.details ?? {},
       };
     });
@@ -518,15 +530,28 @@ function newestRow(v: LedgerView): string | null {
   return newest;
 }
 
-/** Accounts made by Google's test phones, and accounts seen only on an iPhone. */
-function notPeople(phone: PhoneRow[]): Set<string> {
+/** Accounts made by Google's test phones, and accounts seen only on an iPhone we gave the app to. */
+function whoIsNot(phone: PhoneRow[], testers: Set<string>): { nobody: Set<string>; testing: Set<string> } {
   const kinds = new Map<string, Set<string>>();
   for (const r of phone) {
-    if (!r.id || !r.version) continue; // rows written by the server name no phone
+    if (!r.id || (r.platform === 'unknown' && r.tc !== 'robot')) continue; // only a phone that names itself decides
     const id = r.id.toLowerCase();
-    (kinds.get(id) ?? kinds.set(id, new Set()).get(id)!).add(r.tc);
+    (kinds.get(id) ?? kinds.set(id, new Set()).get(id)!).add(r.tc === 'robot' ? 'robot' : testers.has(r.install) ? 'tester' : 'person');
   }
-  return new Set([...kinds].filter(([, k]) => k.has('robot') || (k.has('iphone') && k.size === 1)).map(([id]) => id));
+  const only = (f: (k: Set<string>) => boolean) => new Set([...kinds].filter(([, k]) => f(k)).map(([id]) => id));
+  return { nobody: only((k) => k.has('robot')), testing: only((k) => k.has('tester') && k.size === 1) };
+}
+
+/** Each account's kind of phone over time, only from phones that say what they are. */
+function phoneKinds(phone: PhoneRow[]): Dataset['phoneKinds'] {
+  const out: Dataset['phoneKinds'] = new Map();
+  for (const r of phone.map((p) => ({ ...p, at: ms(p.ts) })).sort((a, b) => a.at - b.at)) {
+    if (!r.id || r.platform === 'unknown') continue;
+    const id = r.id.toLowerCase();
+    const l = out.get(id) ?? out.set(id, []).get(id)!;
+    if (l[l.length - 1]?.platform !== r.platform) l.push({ at: r.at, platform: r.platform });
+  }
+  return out;
 }
 
 export function assemble(
@@ -547,18 +572,21 @@ export function assemble(
     if (r.tc === 'internal') flaggedInternal.add(r.id.toLowerCase());
   }
 
-  const nobody = notPeople(raw.phone ?? []);
+  iphoneFrom = cfg.iphoneFrom;
+  const testers = iphoneTesters(raw.phone ?? [], iphoneFrom);
+  const { nobody, testing } = whoIsNot(raw.phone ?? [], testers);
+  const isTeam = (id: string) => cfg.teamIds.has(id) || flaggedInternal.has(id) || testing.has(id);
   const excluded = (id: string) => cfg.excludedIds.has(id) || flaggedTest.has(id) || nobody.has(id);
 
   const people = members
     .map((m) => ({ id: m.id.toLowerCase(), name: m.name, signupAt: new Date(m.firstOpen).toISOString() }))
     .filter((m) => !excluded(m.id))
-    .map((m) => ({ ...m, team: cfg.teamIds.has(m.id) || flaggedInternal.has(m.id) }));
+    .map((m) => ({ ...m, team: isTeam(m.id) }));
 
   const classes = new Map<string, AccountClass>();
   for (const m of members) {
     const id = m.id.toLowerCase();
-    classes.set(id, excluded(id) ? 'excluded' : cfg.teamIds.has(id) || flaggedInternal.has(id) ? 'team' : 'real');
+    classes.set(id, excluded(id) ? 'excluded' : isTeam(id) ? 'team' : 'real');
   }
   syncAccountClasses(cfg, classes);
   accountClasses = classes;
@@ -576,6 +604,11 @@ export function assemble(
     dataStart: start,
     people,
     notPeople: [...nobody],
+    notCounted: [...new Map((raw.phone ?? [])
+      .filter((r) => r.event === 'first_open' && (NOT_COUNTED.has(r.tc) || (r.id !== null && !known.has(r.id.toLowerCase()))))
+      .map((r) => [r.install, { install: r.install, ts: iso(r.ts), platform: r.platform, why: NOT_COUNTED.has(r.tc) || nobody.has(r.id?.toLowerCase() ?? '') ? 'robot' as const : 'gone' as const }])).values()],
+    iphoneFrom,
+    phoneKinds: phoneKinds(raw.phone ?? []),
     activity: [
       ...keep(activity).map((r) => ({ id: r.id, hour: iso(r.hour), surface: 'app' as const, n: Number(r.n) })),
       // Backend activity keeps DAU/WAU/MAU right even without PostHog: chat messages (app) and overlay calls (overlay).
@@ -602,7 +635,7 @@ export function assemble(
     phone: (raw.phone ?? [])
       .map((r) => ({ ...r, id: r.id?.toLowerCase() ?? null }))
       .filter((r) => !NOT_COUNTED.has(r.tc) && (r.id === null || known.has(r.id)))
-      .map(({ tc, ...r }) => ({ ...r, ts: iso(r.ts), team: r.id ? team.has(r.id) : tc === 'internal' || wiped.has(r.install) })),
+      .map(({ tc, ...r }) => ({ ...r, ts: iso(r.ts), team: r.id ? team.has(r.id) : tc === 'internal' || wiped.has(r.install) || testers.has(r.install) })),
     newestAt: fresh.newestAt ?? null,
     sessions: keep(sessions).map((r) => ({
       id: r.id,

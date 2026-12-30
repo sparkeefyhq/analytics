@@ -75,6 +75,7 @@ export function applyCountFrom(data: Dataset, countFrom: string | null): Dataset
     overlayCalls,
     // A phone installed before the cutoff has no "first open" left here, so it never counts as an install.
     phone,
+    notCounted: data.notCounted?.filter((r) => after(r.ts)),
     // Onboarding screens have no time: only accounts created after the cutoff.
     onboarding: data.onboarding.filter((r) => newSince.has(r.id)),
     // Funnel: people whose first onboarding screen came after the cutoff; accounts must also be new.
