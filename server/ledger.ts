@@ -38,6 +38,13 @@ export function ledgerStart(countFrom: string | null): string {
 /** Re-read this much before the newest row seen: a batch committed a moment late is not missed (ids de-duplicate). */
 export const LEDGER_OVERLAP_MS = 30_000;
 
+/**
+ * 30 Dec: small pages. One of 20,000 rows had grown to 12 MB, built in memory on the server that also answers users.
+ * The cap allows 2 million rows; our database keeps 90 days.
+ */
+const PAGE_ROWS = 5_000;
+const MAX_PAGES = 400;
+
 const state = {
   overlay: new Map<string, LedgerOverlay>(),
   funnel: new Map<string, LedgerFunnel>(),
@@ -116,8 +123,8 @@ export async function refreshLedger(cfg: Config): Promise<{ ok: boolean; error?:
   try {
     const start = ledgerStart(cfg.countFrom);
     if (state.cursor < start) state.cursor = start;
-    for (let page = 0; page < 50; page += 1) {
-      const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2/events?since=${encodeURIComponent(state.cursor)}&limit=20000`, {
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2/events?since=${encodeURIComponent(state.cursor)}&limit=${PAGE_ROWS}`, {
         headers: { 'x-admin-api-key': cfg.backendAdminKey },
         signal: AbortSignal.timeout(15_000),
       });
