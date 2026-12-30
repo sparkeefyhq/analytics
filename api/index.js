@@ -1425,6 +1425,8 @@ function ledgerStart(countFrom) {
   return new Date(Number.isFinite(cut) ? cut - 864e5 : 0).toISOString();
 }
 var LEDGER_OVERLAP_MS = 3e4;
+var PAGE_ROWS = 5e3;
+var MAX_PAGES = 400;
 var state = {
   overlay: /* @__PURE__ */ new Map(),
   funnel: /* @__PURE__ */ new Map(),
@@ -1497,8 +1499,8 @@ async function refreshLedger(cfg) {
   try {
     const start = ledgerStart(cfg.countFrom);
     if (state.cursor < start) state.cursor = start;
-    for (let page = 0; page < 50; page += 1) {
-      const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2/events?since=${encodeURIComponent(state.cursor)}&limit=20000`, {
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const response = await fetch(`${cfg.backendUrl}/api/admin/analytics/v2/events?since=${encodeURIComponent(state.cursor)}&limit=${PAGE_ROWS}`, {
         headers: { "x-admin-api-key": cfg.backendAdminKey },
         signal: AbortSignal.timeout(15e3)
       });

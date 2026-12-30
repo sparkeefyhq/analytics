@@ -83,3 +83,32 @@ test('a failed backend or ledger refresh marks the snapshot stale (never "live")
   assert.equal(partial.stale, true);
   assert.equal(partial.sources.backend, 'stale');
 });
+
+test('ledger: asks for small pages, so one read is never heavy for the server that answers users', async () => {
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(new URL(url).searchParams.get('limit') ?? '');
+    return Response.json(page(new Date(Date.parse('2026-11-06T00:00:00Z') + asked.length * 1000).toISOString(), asked.length < 60));
+  }) as typeof fetch;
+  const result = await refreshLedger(cfg);
+  assert.equal(result.ok, true);
+  assert.equal(asked.length, 60);
+  assert.deepEqual([...new Set(asked)], ['5000']);
+});
+
+test('a day with nobody at all: every page has numbers, none of them NaN or endless', () => {
+  const NOW = Date.parse('2026-11-07T12:00:00Z');
+  const base = { posthogAt: new Date(NOW).toISOString(), backendAt: new Date(NOW).toISOString(), error: null, ledgerFrom: null };
+  const quiet = assemble(cfg, '2026-09-11', { members: [], facts: [], overlay: [] }, { overlay: [], sessions: [], activity: [], steps: [] }, base);
+  for (const platform of ['android', 'ios', 'all'] as const) for (const audience of ['external', 'internal'] as const) {
+    const board = computeBoard(quiet, { audience, version: 'all', platform }, NOW);
+    assert.equal(board.counting.people, 0);
+    const bad: string[] = [];
+    const walk = (v: unknown, at: string) => {
+      if (typeof v === 'number' && !Number.isFinite(v)) bad.push(at);
+      else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    };
+    walk(board, platform);
+    assert.deepEqual(bad, []);
+  }
+});
