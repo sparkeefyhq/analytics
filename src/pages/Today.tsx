@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, Download, MessageCircle, MessageSquarePlus, Send, Sparkles, Users } from 'lucide-react';
+import { CircleAlert, Download, MessageCircle, MessageSquarePlus, Send, Sparkles, Users } from 'lucide-react';
 import { useState } from 'react';
 import type { Period } from '../../server/board';
 import type { Audience, PlatformPick } from '../../server/types';
@@ -98,7 +98,6 @@ export function TodayPage({ data, go, openUser, audience, platform }: PageProps 
 
       <section className="tiles" aria-label={w.title}>
         <Tile main icon={Download} n={int(o.installs.now)} label="New installs" note={<>{vs(o.installs)}<span className="vs">{o.accounts.now === 0 ? 'No accounts made' : `${plural(o.accounts.now, 'account', 'accounts')} made`}</span></>} onClick={() => go('onboarding')} />
-        <Tile main icon={CircleCheck} n={int(o.setup.now)} label="Finished setup" note={vs(o.setup)} onClick={() => go('onboarding')} />
         <Tile main icon={Users} n={int(o.active.now)} label="People active" note={vs(o.active)} onClick={() => go('users')} />
         <Tile icon={Sparkles} n={int(o.taps.now)} label="Bubble taps" note={vs(o.taps)} onClick={() => go('overlay')} />
         <Tile main icon={MessageSquarePlus} n={int(o.used.now)} label="Put in chat" note={o.taps.now > 0 ? <span className="vs">{share(o.used.now, o.taps.now)} of taps, by {plural(e.usedBy, 'person', 'people')}</span> : vs(o.used)} onClick={() => go('overlay')} />
