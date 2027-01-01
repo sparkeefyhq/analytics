@@ -16,6 +16,7 @@ import { applyCountFrom } from './count-from';
 import type { Config } from './config';
 import { keepAlive } from './keep-alive';
 import { type LedgerView, ledgerError, ledgerMovedAt, ledgerView, refreshLedger } from './ledger';
+import { ADS_FROM, adInstalls } from './ads';
 import { iphoneTesters, isPlayTestPhone, ourWipedInstalls, platformIn } from './phones';
 import { hogql, isRateLimit } from './posthog';
 import { oneReplyPerTurn } from './replies';
@@ -298,7 +299,7 @@ const NOT_COUNTED = new Set(['test', 'robot']);
 let iphoneFrom: string | null = null;
 
 let accountClasses = new Map<string, AccountClass>();
-let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map<string, AccountClass>; platform: Map<string, Platform> } | null = null;
+let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map<string, AccountClass>; platform: Map<string, Platform>; adPeople: Set<string> } | null = null;
 
 /**
  * Real person, team or excluded, for an account id or for a phone that has not signed in, by the same rules as
@@ -307,7 +308,8 @@ let phoneClasses: { readAt: number; accounts: Map<string, AccountClass>; of: Map
  */
 export function classOf(id: string): AccountClass | null {
   const key = id.toLowerCase();
-  return accountClasses.get(key) ?? phones().of.get(key) ?? null;
+  const cls = accountClasses.get(key) ?? phones().of.get(key) ?? null;
+  return cls === 'real' && phones().adPeople.has(key) ? 'excluded' : cls;
 }
 
 /** The kind of phone an account, or a phone that has not signed in, was on last. */
@@ -324,14 +326,18 @@ function phones(): NonNullable<typeof phoneClasses> {
     const of = new Map<string, AccountClass>();
     const platform = new Map<string, Platform>();
     const testers = iphoneTesters(rows, iphoneFrom);
+    const ads = adInstalls(rows);
+    // Accounts made on such a phone. Someone who was here before the ads is not one of them.
+    const adPeople = new Set(rows.flatMap((r) => (r.id && ads.has(r.install) ? [r.id.toLowerCase()] : [])));
+    for (const r of rows) if (r.id && !ads.has(r.install) && Date.parse(r.ts) < ADS_FROM) adPeople.delete(r.id.toLowerCase());
     const wiped = ourWipedInstalls(rows, (r) => r.id !== null && accountClasses.get(r.id.toLowerCase()) === 'team');
     rows.forEach((r, i) => {
       const distinct = sent[i].distinct.toLowerCase();
-      const cls = (r.id && accountClasses.get(r.id.toLowerCase())) || (NOT_COUNTED.has(r.tc) ? 'excluded' : r.tc === 'internal' || r.d.test_device === true || wiped.has(r.install) || testers.has(r.install) ? 'team' : 'real');
+      const cls = (r.id && accountClasses.get(r.id.toLowerCase())) || (NOT_COUNTED.has(r.tc) ? 'excluded' : r.tc === 'internal' || r.d.test_device === true || wiped.has(r.install) || testers.has(r.install) ? 'team' : ads.has(r.install) ? 'excluded' : 'real');
       if (r.platform !== 'unknown') for (const k of r.id ? [distinct, r.id.toLowerCase()] : [distinct]) platform.set(k, r.platform);
       if (cls !== 'real' || !of.has(distinct)) of.set(distinct, cls);
     });
-    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of, platform };
+    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of, platform, adPeople };
   }
   return phoneClasses;
 }

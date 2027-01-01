@@ -330,7 +330,7 @@ test('from phones to people: every step adds up to the number on the page', () =
     assert.equal(b.usersTotal + b.neverSignedIn, c.people);
   }
   const c = computeBoard(load(START, again, visitorAccounts), { audience: 'external', version: 'all', platform: 'android' }, NOW).counting;
-  assert.deepEqual(c, { opened: 12, robots: 2, ours: 2, gone: 1, again: 1, new: 6, noOpen: 0, before: 1, people: 7, quick: 1 });
+  assert.deepEqual(c, { opened: 12, robots: 2, ours: 2, gone: 1, ads: 0, again: 1, new: 6, noOpen: 0, before: 1, people: 7, quick: 1 });
 });
 
 test('someone with an iPhone and an Android phone still counts, and so does a real OnePlus 8 Pro', () => {
@@ -497,4 +497,36 @@ test('Source filter: only one source, or everyone but it; the two always add up 
   assert.deepEqual(only.sourceNames, [{ label: 'Not known', n: 4 }, { label: 'Creator: link a', n: 1 }]);
   assert.deepEqual(without.sourceNames, only.sourceNames);
   assert.equal(pick('No such source').usersTotal, 0);
+});
+
+test('people from the first ads are counted nowhere, and the page says how many', () => {
+  const at = (d: number, hm: string) => new Date(`2026-12-${d}T${hm}:00+05:30`).toISOString();
+  const AD = id(7), LATER = id(8), BEFORE = id(9);
+  const now = Date.parse('2027-01-03T12:00:00+05:30');
+  const people = [[AD, 'Ad', at(28, '16:05')], [LATER, 'Later', '2027-01-02T10:00:00.000Z'], [BEFORE, 'Before', at(27, '09:00')]];
+  const data = load(START, (phone) => {
+    const open = (key: string, when: string, d: Record<string, unknown>, user: string | null = null) => {
+      const p = phone(key, 'vivo', { device_model: key });
+      p(when, 'first_open'); p(when, 'install_source_received', {}, d); p(when, 'screen_viewed', { screen: 'IntroVideo' });
+      if (user) { const t2 = new Date(Date.parse(when) + 300_000).toISOString(); p(t2, 'login_completed', {}, {}, user); p(t2, 'overlay_opened', {}, { app: 'com.whatsapp', panel: key }, user); }
+    };
+    open('ad1', at(28, '16:00'), {}); open('ad2', at(31, '19:00'), {}); open('ad3', at(28, '16:00'), {}, AD);
+    open('play', at(28, '16:00'), { install_source: 'google-play' }); // the same days, from the store
+    open('named', at(29, '16:00'), { install_campaign: 'new_year' }); // an ad with a name
+    open('early', at(28, '14:59'), {}); open('late', '2027-01-02T09:55:00.000Z', {}, LATER); // no name, other days
+    phone('old', 'oppo')(at(27, '09:00'), 'app_open', {}, {}, BEFORE); // had an account before the ad
+    open('known', at(29, '10:00'), {}, BEFORE);
+  }, people);
+  // The live feed sorts people by the same rule.
+  assert.deepEqual(['anon_ad1', 'anon_play', AD, LATER, BEFORE].map(classOf), ['excluded', 'real', 'excluded', 'real', 'real']);
+  const b = computeBoard(data, { audience: 'external', version: 'all', platform: 'android' }, now);
+  const base = computeBoard(load(), { audience: 'external', version: 'all', platform: 'android' }, now);
+  assert.equal(b.counting.ads, 3);
+  assert.deepEqual([b.counting.people - base.counting.people, b.platforms.android - base.platforms.android], [5, 5]);
+  const c = b.counting;
+  assert.equal(c.opened, c.robots + c.ours + c.gone + c.ads + c.again + c.new - c.noOpen);
+  assert.ok(!b.users.some((u) => u.name === 'Ad') && b.users.some((u) => u.name === 'Later') && b.users.some((u) => u.name === 'Before'));
+  assert.equal(b.onboarding.all.started - base.onboarding.all.started, b.today.overview.month.installs.now - base.today.overview.month.installs.now);
+  // Team phones and the iPhone pages never see it.
+  assert.equal(computeBoard(data, { audience: 'external', version: 'all', platform: 'ios' }, now).counting.ads, 0);
 });

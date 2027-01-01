@@ -505,6 +505,50 @@ function findProblems(s) {
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
 }
 
+// server/ads.ts
+var ADS_FROM = Date.parse("2026-12-28T15:00:00+05:30");
+var ADS_UNTIL = Date.parse("2027-01-02T00:00:00+05:30");
+function adInstalls(rows) {
+  const opened = /* @__PURE__ */ new Map();
+  const nameless = /* @__PURE__ */ new Set();
+  for (const r of rows) {
+    if (r.platform !== "android") continue;
+    if (r.event === "first_open") opened.set(r.install, Math.min(opened.get(r.install) ?? Infinity, Date.parse(r.ts)));
+    else if (r.event === "install_source_received" && sourceName(r.d) === NO_LINK_NAME) nameless.add(r.install);
+  }
+  return new Map([...opened].filter(([install, at]) => nameless.has(install) && at >= ADS_FROM && at < ADS_UNTIL));
+}
+function withoutAds(data) {
+  const phone = data.phone ?? [];
+  const ads = adInstalls(phone.filter((e) => !e.team));
+  if (!ads.size) return data;
+  const people = new Map(data.people.map((p) => [p.id, p]));
+  const gone = /* @__PURE__ */ new Set();
+  for (const e of phone) {
+    if (!e.id || !ads.has(e.install)) continue;
+    const p = people.get(e.id);
+    if (p && (p.team || p.returning || Date.parse(p.signupAt) < ads.get(e.install))) ads.delete(e.install);
+    else gone.add(e.id);
+  }
+  const stays = (r) => !gone.has(r.id);
+  return {
+    ...data,
+    people: data.people.filter(stays),
+    phone: phone.filter((e) => !ads.has(e.install) && !(e.id && gone.has(e.id))),
+    notCounted: [...data.notCounted ?? [], ...[...ads].map(([install, at]) => ({ install, ts: new Date(at).toISOString(), platform: "android", why: "ad" }))],
+    activity: data.activity.filter(stays),
+    overlay: data.overlay.filter(stays),
+    sessions: data.sessions.filter(stays),
+    aiCost: data.aiCost.filter(stays),
+    chatReplies: data.chatReplies.filter(stays),
+    chatTurns: data.chatTurns?.filter(stays),
+    overlayCalls: data.overlayCalls.filter(stays),
+    onboarding: data.onboarding.filter(stays),
+    steps: data.steps?.filter(stays),
+    versions: data.versions.filter(stays)
+  };
+}
+
 // server/platform.ts
 var t3 = (iso) => Date.parse(iso);
 var HOUR = 36e5;
@@ -563,6 +607,7 @@ function countingOf(data) {
     opened: opened.size + left.length,
     robots: left.filter((r) => r.why === "robot").length,
     gone: left.filter((r) => r.why === "gone").length,
+    ads: left.filter((r) => r.why === "ad").length,
     ours,
     again: opened.size - ours - seen,
     new: people.length,
@@ -1160,8 +1205,9 @@ function signals(w, week) {
     use: { people: uniq(weekVisits.filter((v) => v.used), (v) => v.id), used: weekVisits.filter((v) => v.used).length, first: weekVisits.filter((v) => v.used && v.first).length }
   };
 }
-function computeBoard(everything, pick2, now = Date.now()) {
+function computeBoard(raw, pick2, now = Date.now()) {
   const { platform } = pick2;
+  const everything = withoutAds(raw);
   const data = onPlatform(everything, platform);
   const w = world(data, pick2.audience, pick2.version, now, pick2.source);
   const day = dayStart(w.today);
@@ -1826,7 +1872,8 @@ var accountClasses = /* @__PURE__ */ new Map();
 var phoneClasses = null;
 function classOf(id) {
   const key2 = id.toLowerCase();
-  return accountClasses.get(key2) ?? phones().of.get(key2) ?? null;
+  const cls = accountClasses.get(key2) ?? phones().of.get(key2) ?? null;
+  return cls === "real" && phones().adPeople.has(key2) ? "excluded" : cls;
 }
 function platformOf(id) {
   return phones().platform.get(id.toLowerCase()) ?? "unknown";
@@ -1840,14 +1887,17 @@ function phones() {
     const of = /* @__PURE__ */ new Map();
     const platform = /* @__PURE__ */ new Map();
     const testers = iphoneTesters(rows, iphoneFrom2);
+    const ads = adInstalls(rows);
+    const adPeople = new Set(rows.flatMap((r) => r.id && ads.has(r.install) ? [r.id.toLowerCase()] : []));
+    for (const r of rows) if (r.id && !ads.has(r.install) && Date.parse(r.ts) < ADS_FROM) adPeople.delete(r.id.toLowerCase());
     const wiped = ourWipedInstalls(rows, (r) => r.id !== null && accountClasses.get(r.id.toLowerCase()) === "team");
     rows.forEach((r, i) => {
       const distinct = sent[i].distinct.toLowerCase();
-      const cls = r.id && accountClasses.get(r.id.toLowerCase()) || (NOT_COUNTED.has(r.tc) ? "excluded" : r.tc === "internal" || r.d.test_device === true || wiped.has(r.install) || testers.has(r.install) ? "team" : "real");
+      const cls = r.id && accountClasses.get(r.id.toLowerCase()) || (NOT_COUNTED.has(r.tc) ? "excluded" : r.tc === "internal" || r.d.test_device === true || wiped.has(r.install) || testers.has(r.install) ? "team" : ads.has(r.install) ? "excluded" : "real");
       if (r.platform !== "unknown") for (const k of r.id ? [distinct, r.id.toLowerCase()] : [distinct]) platform.set(k, r.platform);
       if (cls !== "real" || !of.has(distinct)) of.set(distinct, cls);
     });
-    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of, platform };
+    phoneClasses = { readAt: ledger.readAt, accounts: accountClasses, of, platform, adPeople };
   }
   return phoneClasses;
 }

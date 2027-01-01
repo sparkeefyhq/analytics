@@ -8,6 +8,7 @@ import { buildInstalls, type Install } from './installs';
 import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
 import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE, setupRow, NO_LINK_NAME } from './screens';
+import { withoutAds } from './ads';
 import { countingOf, peopleOn, type Counting } from './counting';
 import { onPlatform } from './platform';
 import type { Audience, Dataset, Platform, PlatformPick, Sources } from './types';
@@ -658,8 +659,9 @@ function signals(w: World, week: OnboardingBoard): Signals {
   };
 }
 
-export function computeBoard(everything: Dataset, pick: { audience: Audience; version: string; source?: string; platform: PlatformPick }, now = Date.now()): Board {
+export function computeBoard(raw: Dataset, pick: { audience: Audience; version: string; source?: string; platform: PlatformPick }, now = Date.now()): Board {
   const { platform } = pick;
+  const everything = withoutAds(raw);
   const data = onPlatform(everything, platform);
   const w = world(data, pick.audience, pick.version, now, pick.source);
   const day = dayStart(w.today);

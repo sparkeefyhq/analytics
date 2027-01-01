@@ -3,7 +3,7 @@ import { buildInstalls } from './installs';
 import { onPlatform, unknownPeople } from './platform';
 import type { Dataset, Platform } from './types';
 
-/** opened = robots + ours + gone + again + new - noOpen, and people = new + before. */
+/** opened = robots + ours + gone + ads + again + new - noOpen, and people = new + before. */
 export interface Counting {
   /** Different installs that were opened for the first time. */
   opened: number;
@@ -11,6 +11,8 @@ export interface Counting {
   ours: number;
   /** Their account has been deleted, or is left out by hand. */
   gone: number;
+  /** Came from the first ads, which are left out everywhere (ads.ts). */
+  ads: number;
   /** The same person installing again, or someone who already had an account. */
   again: number;
   /** New people. */
@@ -38,7 +40,7 @@ export function countingOf(data: Dataset): Counting {
   const before = data.people.filter((p) => !p.team && p.returning).length;
   return {
     opened: opened.size + left.length,
-    robots: left.filter((r) => r.why === 'robot').length, gone: left.filter((r) => r.why === 'gone').length,
+    robots: left.filter((r) => r.why === 'robot').length, gone: left.filter((r) => r.why === 'gone').length, ads: left.filter((r) => r.why === 'ad').length,
     ours, again: opened.size - ours - seen,
     new: people.length, noOpen: people.length - seen, before, people: people.length + before,
     quick: people.filter((i) => i.user === null && i.lastAt - i.at < QUICK_MS).length,
