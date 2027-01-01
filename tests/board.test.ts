@@ -530,3 +530,36 @@ test('people from the first ads are counted nowhere, and the page says how many'
   // Team phones and the iPhone pages never see it.
   assert.equal(computeBoard(data, { audience: 'external', version: 'all', platform: 'ios' }, now).counting.ads, 0);
 });
+
+test('an old app that changes its id during setup is one person, only when it is clear who', () => {
+  const OLD_APP = { appVersion: '1.2.2' };
+  const half = (phone: Phone, key: string, os: string) => phone(key, 'x', { device_maker: undefined, os_version: os });
+  const first = (phone: Phone, key: string, at: string, os = '30') => { const p = half(phone, key, os); p(day2(at), 'first_open', OLD_APP); p(day2(at), 'onboarding_step', { ...OLD_APP, screen: 'IntroVideo' }); p(day2(at), 'onboarding_step', { ...OLD_APP, screen: 'Welcome' }); };
+  const A = id(7), B = id(8);
+  const second = (phone: Phone, key: string, at: string, user: string, os = '30') => {
+    const p = half(phone, key, os);
+    p(day2(at), 'onboarding_step', { ...OLD_APP, screen: 'StartJourney' }, {}, user);
+    // After sign-in: no install id, only the account.
+    p(day2(at), 'signup_completed', { ...OLD_APP, screen: 'StartJourney' }, { install_id: undefined }, user);
+    p(new Date(Date.parse(day2(at)) + 60_000).toISOString(), 'onboarding_step', { ...OLD_APP, screen: 'PhotoUpload' }, { install_id: undefined }, user);
+  };
+  const people = [[A, 'Two halves', day2('07:01')], [B, 'Other', day2('07:02')]];
+  const at = (more: (p: Phone) => void, members = people.slice(0, 1)) => computeBoard(load(START, more, members), { audience: 'external', version: 'all', platform: 'android' }, NOW);
+  const base = at(() => {}, []);
+  const plus = (b: typeof base) => [b.onboarding.all.started - base.onboarding.all.started, b.counting.new - base.counting.new, b.counting.noOpen - base.counting.noOpen];
+  const one = at((p) => { first(p, 'h1', '07:00'); second(p, 'h2', '07:01', A); });
+  assert.deepEqual(plus(one), [1, 1, 0]);
+  assert.deepEqual(one.onboarding.all.dropped.filter((d) => d.version === '1.2.2').map((d) => [d.name, d.screen]), [['Two halves', 'PhotoUpload']]);
+  const c = one.counting;
+  assert.equal(c.opened - c.robots - c.ours - c.gone - c.ads - c.again + c.noOpen, c.new);
+  // The second half may say "first open" again: still one person.
+  const twice = at((p) => { first(p, 'h1', '07:00'); half(p, 'h2', '30')(day2('07:01'), 'first_open', OLD_APP); second(p, 'h2', '07:01', A); });
+  assert.deepEqual([plus(twice), twice.counting.opened, twice.counting.again], [[1, 1, 0], one.counting.opened, one.counting.again]);
+  // Too late, another Android, or a phone that names its model: two people, as before.
+  assert.equal(plus(at((p) => { first(p, 'h1', '07:00'); second(p, 'h2', '07:06', A); }))[1], 2);
+  assert.equal(plus(at((p) => { first(p, 'h1', '07:00'); second(p, 'h2', '07:01', A, '31'); }))[1], 2);
+  assert.equal(plus(at((p) => { first(p, 'h1', '07:00'); p('h2', 'vivo', { device_model: 'V9', os_version: '30' })(day2('07:01'), 'first_open', OLD_APP, {}, A); }))[1], 2);
+  // Two people who could both be the other half: nothing is guessed.
+  assert.equal(plus(at((p) => { first(p, 'h1', '07:00'); first(p, 'h3', '07:00'); second(p, 'h2', '07:01', A); }))[1], 3);
+  assert.equal(plus(at((p) => { first(p, 'h1', '07:00'); second(p, 'h2', '07:01', A); second(p, 'h4', '07:02', B); }, people))[1], 3);
+});

@@ -189,6 +189,43 @@ function startedFresh(rows) {
   }
   return old;
 }
+function changedId(rows) {
+  const installs = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = installs.get(r.install) ?? installs.set(r.install, { like: null, model: false, id: null, open: false, from: at, to: at }).get(r.install);
+    if (r.version && typeof r.d.os_version === "string") p.like ??= `${r.platform}|${r.version}|${r.d.os_version}`;
+    if (typeof r.d.device_model === "string") p.model = true;
+    p.id ??= r.id;
+    p.open ||= r.event === "first_open";
+    p.from = Math.min(p.from, at);
+    p.to = Math.max(p.to, at);
+  }
+  const old = [...installs].filter(([, p]) => p.like && !p.model);
+  const first = old.filter(([, p]) => p.open && !p.id);
+  const second = old.filter(([, p]) => p.id);
+  const fits = (a, b) => a.like === b.like && b.from >= a.to && b.from - a.to <= FRESH_MS;
+  const out = /* @__PURE__ */ new Map();
+  for (const [key2, a] of first) {
+    const next = second.filter(([, b]) => fits(a, b)).sort((x, y) => x[1].from - y[1].from);
+    if (new Set(next.map(([, b]) => b.id)).size !== 1 || first.filter(([, x]) => fits(x, next[0][1])).length !== 1) continue;
+    out.set(key2, [next[0][0], next[0][1].id]);
+  }
+  return out;
+}
+function withOneId(data) {
+  const joined = changedId(data.phone ?? []);
+  if (!joined.size) return data;
+  const account = new Map([...joined.values()].map(([install, id]) => [id, install]));
+  return {
+    ...data,
+    phone: data.phone.map((e) => {
+      const to = joined.get(e.install);
+      if (to) return { ...e, install: to[0], id: to[1] };
+      return e.id && e.install.toLowerCase() === e.id.toLowerCase() && account.has(e.id) ? { ...e, install: account.get(e.id) } : e;
+    })
+  };
+}
 
 // server/screens.ts
 var SETUP = [
@@ -1207,7 +1244,7 @@ function signals(w, week) {
 }
 function computeBoard(raw, pick2, now = Date.now()) {
   const { platform } = pick2;
-  const everything = withoutAds(raw);
+  const everything = withoutAds(withOneId(raw));
   const data = onPlatform(everything, platform);
   const w = world(data, pick2.audience, pick2.version, now, pick2.source);
   const day = dayStart(w.today);
@@ -1300,7 +1337,8 @@ function speedByHour(w) {
 }
 var TIMELINE_MAX = 200;
 var WRITES_TO = { romantic: "someone they like or love", friend: "friends", family: "family", work: "people at work" };
-function computePerson(data, id, now = Date.now()) {
+function computePerson(raw, id, now = Date.now()) {
+  const data = withOneId(raw);
   const person = data.people.find((p) => p.id === id);
   if (!person) return null;
   const w = world(data, person.team ? "internal" : "external", "all", now);
