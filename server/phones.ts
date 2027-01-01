@@ -6,7 +6,7 @@
 /** Google Play's test phones name themselves this. The phone people buy is sold under IN20xx model numbers. */
 const PLAY_TEST_MODELS = new Set(['oneplus8pro']);
 
-import type { Platform } from './types';
+import type { Dataset, Platform } from './types';
 
 type Details = Record<string, unknown>;
 
@@ -107,4 +107,54 @@ export function startedFresh(rows: Seen[]): Set<string> {
     if (before) old.add(before[0]);
   }
   return old;
+}
+
+/**
+ * Apps before 1.3.6 can change their id in the middle of setup: the first screens arrive under one install, and about
+ * half a minute later the same phone goes on under another and signs in. That was two people, one of whom "left at Welcome".
+ *
+ * Joined only when it is clear: the first half opened Keefie and never signed in, the second signed in and starts within
+ * 5 minutes on the same app version and Android. Sometimes the second half says "first open" again, sometimes not. These apps send no phone model, so
+ * with two halves that could fit, nothing is joined. Returns first half -> [install, account] of the second.
+ */
+export function changedId(rows: (Seen & { version: string | null; platform: Platform })[]): Map<string, [string, string]> {
+  const installs = new Map<string, { like: string | null; model: boolean; id: string | null; open: boolean; from: number; to: number }>();
+  for (const r of rows) {
+    const at = Date.parse(r.ts);
+    const p = installs.get(r.install) ?? installs.set(r.install, { like: null, model: false, id: null, open: false, from: at, to: at }).get(r.install)!;
+    if (r.version && typeof r.d.os_version === 'string') p.like ??= `${r.platform}|${r.version}|${r.d.os_version}`;
+    if (typeof r.d.device_model === 'string') p.model = true;
+    p.id ??= r.id;
+    p.open ||= r.event === 'first_open';
+    p.from = Math.min(p.from, at);
+    p.to = Math.max(p.to, at);
+  }
+  const old = [...installs].filter(([, p]) => p.like && !p.model);
+  const first = old.filter(([, p]) => p.open && !p.id);
+  const second = old.filter(([, p]) => p.id);
+  const fits = (a: (typeof old)[number][1], b: (typeof old)[number][1]) => a.like === b.like && b.from >= a.to && b.from - a.to <= FRESH_MS;
+  const out = new Map<string, [string, string]>();
+  for (const [key, a] of first) {
+    // One person's second half can itself be two: with an install id until sign-in, under the account after it.
+    const next = second.filter(([, b]) => fits(a, b)).sort((x, y) => x[1].from - y[1].from);
+    if (new Set(next.map(([, b]) => b.id)).size !== 1 || first.filter(([, x]) => fits(x, next[0][1])).length !== 1) continue;
+    out.set(key, [next[0][0], next[0][1].id!]);
+  }
+  return out;
+}
+
+/** The same data with both halves of such a person under one install and their account. */
+export function withOneId(data: Dataset): Dataset {
+  const joined = changedId(data.phone ?? []);
+  if (!joined.size) return data;
+  const account = new Map([...joined.values()].map(([install, id]) => [id, install]));
+  return {
+    ...data,
+    phone: data.phone!.map((e) => {
+      const to = joined.get(e.install);
+      if (to) return { ...e, install: to[0], id: to[1] };
+      // After sign-in these apps send no install id at all, only the account.
+      return e.id && e.install.toLowerCase() === e.id.toLowerCase() && account.has(e.id) ? { ...e, install: account.get(e.id)! } : e;
+    }),
+  };
 }

@@ -9,6 +9,7 @@ import { appLabel, buildRequests, istDay, quantile } from './metrics';
 import { findProblems, MIN_PEOPLE, type Problem, type Signals } from './problems';
 import { ADD_PERSON, checkpointOf, CHECKPOINTS, failName, notPutName, makerName, isSetupScreen, screenName, setupOrder, SOME_PEOPLE, setupRow, NO_LINK_NAME } from './screens';
 import { withoutAds } from './ads';
+import { withOneId } from './phones';
 import { countingOf, peopleOn, type Counting } from './counting';
 import { onPlatform } from './platform';
 import type { Audience, Dataset, Platform, PlatformPick, Sources } from './types';
@@ -661,7 +662,7 @@ function signals(w: World, week: OnboardingBoard): Signals {
 
 export function computeBoard(raw: Dataset, pick: { audience: Audience; version: string; source?: string; platform: PlatformPick }, now = Date.now()): Board {
   const { platform } = pick;
-  const everything = withoutAds(raw);
+  const everything = withoutAds(withOneId(raw));
   const data = onPlatform(everything, platform);
   const w = world(data, pick.audience, pick.version, now, pick.source);
   const day = dayStart(w.today);
@@ -767,7 +768,8 @@ const TIMELINE_MAX = 200;
 const WRITES_TO: Record<string, string> = { romantic: 'someone they like or love', friend: 'friends', family: 'family', work: 'people at work' };
 
 /** /api/user: one person's page. Built from data already in memory, so opening it reads nothing new. */
-export function computePerson(data: Dataset, id: string, now = Date.now()): PersonBoard | null {
+export function computePerson(raw: Dataset, id: string, now = Date.now()): PersonBoard | null {
+  const data = withOneId(raw);
   const person = data.people.find((p) => p.id === id);
   if (!person) return null;
   const w = world(data, person.team ? 'internal' : 'external', 'all', now);
