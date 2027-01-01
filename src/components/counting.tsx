@@ -9,6 +9,7 @@ export function CountingCard({ data }: { data: Board }) {
     ['Phones that opened Keefie for the first time', c.opened, ''],
     ['Google’s own test phones', c.robots, '−'],
     ['Our team and testers', c.ours, '−'],
+    ['People from the ads of 28 to 31 Dec, left out everywhere', c.ads, '−'],
     ['The same person installing again', c.again, '−'],
     ['Account deleted since', c.gone, '−'],
     ['Has an account, but we never saw the first open', c.noOpen, '+'],

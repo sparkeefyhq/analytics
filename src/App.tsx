@@ -20,7 +20,7 @@ type Page = (typeof PAGES)[number][0];
 // 15 Nov: every load re-reads thousands of rows on the backend, so two minutes, not seconds.
 const REFRESH_MS = 120_000;
 // Goes up when a page reads numbers the older saved copies do not have.
-const SAVED = 'kcp:v11:';
+const SAVED = 'kcp:v12:';
 
 interface View { page: Page; range: RangeKey; audience: Audience; platform: PlatformPick; version: string; source: string; user: string | null }
 

@@ -36,8 +36,8 @@ export interface Dataset {
   people: { id: string; name: string | null; signupAt: string; team: boolean; returning?: boolean }[];
   /** Accounts made by Google's test phones: counted nowhere. */
   notPeople?: string[];
-  /** Phones that opened Keefie for the first time and are counted nowhere: test phones, and accounts since deleted. */
-  notCounted?: { install: string; ts: string; platform: Platform; why: 'robot' | 'gone' }[];
+  /** Phones that opened Keefie for the first time and are counted nowhere: test phones, accounts since deleted, and the first ads (ads.ts). */
+  notCounted?: { install: string; ts: string; platform: Platform; why: 'robot' | 'gone' | 'ad' }[];
   /** When the iPhone app went on the App Store. null = not yet, so every iPhone is one of our testers. */
   iphoneFrom: string | null;
   /**

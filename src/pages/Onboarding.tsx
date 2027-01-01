@@ -17,7 +17,7 @@ export function OnboardingPage(props: PageProps) {
   const known = d.sources.filter((s) => s.name !== 'Not known');
   return (
     <>
-      <Head title="Onboarding" page={props}>Every screen in order: how many people went on, how many dropped, and how long they took.</Head>
+      <Head title="Onboarding" page={props}>Every screen in order: how many people went on, how many dropped, and how long they took.{props.data.counting.ads > 0 && ` ${plural(props.data.counting.ads, 'person', 'people')} from the ads of 28 to 31 Dec ${props.data.counting.ads === 1 ? 'is' : 'are'} left out.`}</Head>
       <section className="key" aria-label="Total drop-off">
         <div className="key-grid four">
           <button type="button" className="first loss" disabled={lost === 0} onClick={() => setList('')}>
